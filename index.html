@@ -192,6 +192,13 @@
                     </svg>
                     Blank Screen
                 </button>
+                <button class="add-btn batch-import-open-btn" id="batch-import-btn" title="Batch replace screenshots and titles from folders">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                        <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/>
+                        <path d="M12 11v6M9 14h6"/>
+                    </svg>
+                    Batch Import
+                </button>
             </div>
 
             <div class="sidebar-footer">
@@ -1824,6 +1831,56 @@
         </div>
     </div>
 
+    <!-- Batch Import Modal (screenshots folder + copy YAML) -->
+    <div class="modal-overlay" id="batch-import-modal">
+        <div class="modal batch-import-modal">
+            <div class="modal-header">
+                <h3 class="modal-title">Batch Import</h3>
+                <button class="modal-close" id="batch-import-close">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M18 6L6 18M6 6l12 12"/>
+                    </svg>
+                </button>
+            </div>
+            <p class="modal-message">
+                Automate multi-language screenshots and titles. Pick folders that match your repo layout, review the plan, then apply.
+            </p>
+
+            <div class="batch-import-actions">
+                <div class="batch-import-card">
+                    <h4>1. Screenshots folder</h4>
+                    <p class="batch-import-desc">
+                        Structure: <code>en/screenshot-1.png</code> or <code>6.9/zh/screenshot-1.png</code>.
+                        Also accepts page ids: <code>home-timeline.png</code>.
+                    </p>
+                    <label class="modal-btn modal-btn-primary batch-file-label">
+                        Choose folder
+                        <input type="file" id="batch-screenshots-input" webkitdirectory directory multiple hidden>
+                    </label>
+                </div>
+                <div class="batch-import-card">
+                    <h4>2. Copy / titles (YAML)</h4>
+                    <p class="batch-import-desc">
+                        Select <code>tooling/screenshots/copy/</code> (folder) or multi-select <code>zh-CN.yml</code>, <code>en.yml</code>, …
+                    </p>
+                    <label class="modal-btn modal-btn-primary batch-file-label">
+                        Choose YAML folder / files
+                        <input type="file" id="batch-copy-input" webkitdirectory directory multiple accept=".yml,.yaml,.md,.txt" hidden>
+                    </label>
+                </div>
+            </div>
+
+            <div class="batch-import-log" id="batch-import-log">
+                <p class="batch-import-hint">Choose a screenshots folder and/or copy YAML files, review the plan, then apply.</p>
+            </div>
+
+            <div class="modal-buttons">
+                <button class="modal-btn modal-btn-cancel" id="batch-import-cancel">Cancel</button>
+                <button class="modal-btn modal-btn-confirm" id="batch-import-apply" style="background: var(--accent);">Apply</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Screenshot Translations Modal -->
     <div class="modal-overlay" id="screenshot-translations-modal">
         <div class="modal translations-modal">
@@ -1966,5 +2023,6 @@
     <script src="lucide-icons.js"></script>
     <script src="three-renderer.js"></script>
     <script src="app.js"></script>
+    <script src="batch-import.js"></script>
 </body>
 </html>

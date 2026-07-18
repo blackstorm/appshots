@@ -595,7 +595,12 @@ const languageFlags = {
     'ja': '🇯🇵', 'ko': '🇰🇷', 'zh': '🇨🇳', 'zh-tw': '🇹🇼', 'ar': '🇸🇦',
     'hi': '🇮🇳', 'tr': '🇹🇷', 'pl': '🇵🇱', 'sv': '🇸🇪', 'da': '🇩🇰',
     'no': '🇳🇴', 'fi': '🇫🇮', 'th': '🇹🇭', 'vi': '🇻🇳', 'id': '🇮🇩',
-    'uk': '🇺🇦'
+    'uk': '🇺🇦',
+    // Baobao / App Store long codes (normalized on import; kept for UI completeness)
+    'de-DE': '🇩🇪', 'fr-FR': '🇫🇷', 'es-ES': '🇪🇸', 'pt-BR': '🇧🇷',
+    'it-IT': '🇮🇹', 'nl-NL': '🇳🇱', 'zh-CN': '🇨🇳', 'zh-TW': '🇹🇼',
+    'tr-TR': '🇹🇷', 'ru-RU': '🇷🇺', 'pl-PL': '🇵🇱', 'sv-SE': '🇸🇪',
+    'da-DK': '🇩🇰', 'nb-NO': '🇳🇴', 'fi-FI': '🇫🇮', 'en-US': '🇺🇸'
 };
 
 // Google Fonts configuration
@@ -5004,7 +5009,13 @@ const languageNames = {
     'zh': 'Chinese (Simplified)', 'zh-tw': 'Chinese (Traditional)', 'ar': 'Arabic',
     'hi': 'Hindi', 'tr': 'Turkish', 'pl': 'Polish', 'sv': 'Swedish',
     'da': 'Danish', 'no': 'Norwegian', 'fi': 'Finnish', 'th': 'Thai',
-    'vi': 'Vietnamese', 'id': 'Indonesian', 'uk': 'Ukrainian'
+    'vi': 'Vietnamese', 'id': 'Indonesian', 'uk': 'Ukrainian',
+    // Long codes used by baobaorili docs / copy folder names
+    'en-US': 'English (US)', 'de-DE': 'German', 'fr-FR': 'French', 'es-ES': 'Spanish',
+    'pt-BR': 'Portuguese (BR)', 'it-IT': 'Italian', 'nl-NL': 'Dutch',
+    'zh-CN': 'Chinese (Simplified)', 'zh-TW': 'Chinese (Traditional)',
+    'tr-TR': 'Turkish', 'ru-RU': 'Russian', 'pl-PL': 'Polish', 'sv-SE': 'Swedish',
+    'da-DK': 'Danish', 'nb-NO': 'Norwegian', 'fi-FI': 'Finnish'
 };
 
 function openTranslateModal(target) {

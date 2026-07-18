@@ -47,6 +47,7 @@ A free, open-source tool for creating beautiful App Store screenshots with custo
 - **Localized Screenshots**: Upload language-specific screenshot images with auto-detection from filename
 - **Smart Duplicate Detection**: Dialog to replace, create new, or skip when uploading matching screenshots
 - **Multi-Language Export**: Export current language only or all languages in separate folders
+- **Batch Import (automation)**: Sidebar **Batch Import** — replace screenshots from a multi-language folder (`en/screenshot-1.png`, or `6.9/zh/...`) and apply title/subtitle from YAML copy files (`tooling/screenshots/copy/*.yml`). Previews a plan before Apply.
 
 ### Project Management
 - **Multiple Projects**: Create, rename, and delete projects

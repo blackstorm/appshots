@@ -3527,3 +3527,69 @@ input[type="range"]::-webkit-slider-thumb {
     font-size: 18px;
     line-height: 1;
 }
+/* —— Batch Import —— */
+.batch-import-open-btn {
+    margin-top: 6px;
+    border: 1px dashed var(--border, #3a3a42);
+    background: transparent;
+}
+.batch-import-modal {
+    max-width: 560px;
+    width: min(560px, 92vw);
+}
+.batch-import-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin: 12px 0 16px;
+}
+.batch-import-card {
+    background: var(--surface-2, #1e1e24);
+    border: 1px solid var(--border, #333);
+    border-radius: 10px;
+    padding: 12px 14px;
+}
+.batch-import-card h4 {
+    margin: 0 0 6px;
+    font-size: 13px;
+    font-weight: 600;
+}
+.batch-import-desc {
+    margin: 0 0 10px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--text-muted, #9a9aa3);
+}
+.batch-import-desc code {
+    font-size: 11px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: rgba(255,255,255,0.06);
+}
+.batch-file-label {
+    display: inline-flex;
+    cursor: pointer;
+    margin: 0;
+}
+.batch-import-log {
+    max-height: 220px;
+    overflow: auto;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--surface-2, #1a1a20);
+    border: 1px solid var(--border, #333);
+    font-size: 12px;
+    line-height: 1.5;
+    margin-bottom: 14px;
+}
+.batch-import-log p { margin: 0 0 8px; }
+.batch-import-hint { color: var(--text-muted, #9a9aa3); }
+.batch-warn { color: #f0b429; }
+.batch-ok { color: #3dd68c; }
+.batch-sample { margin-top: 8px; color: var(--text-muted, #9a9aa3); }
+.batch-sample-list {
+    margin: 4px 0 0;
+    padding-left: 18px;
+    color: var(--text, #e8e8ed);
+}
+.batch-sample-list code { font-size: 11px; }
