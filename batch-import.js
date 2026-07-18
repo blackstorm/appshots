@@ -1,16 +1,21 @@
-// Batch import: screenshots folder + copy YAML for automation-friendly workflows.
-// Works in browser (webkitdirectory) and Tauri when available.
+// Batch import: match folder languages → project languages (screenshots + copy YAML).
+// Project has N languages selected → auto-match N language dirs / locale YAML files in the folder.
+// Device size folders (5.5 / 6.9 / …) are optional path noise only — never a match key.
+//
+// Matcher version (shown in plan UI so you can confirm the app loaded this file):
+const BATCH_IMPORT_MATCHER_VERSION = '2026-07-19-equiv-v4';
 
-const BAOBAO_APP_LOCALES = [
-    'en', 'de-DE', 'fr-FR', 'es-ES', 'ja', 'ko', 'pt-BR', 'it-IT', 'nl-NL',
-    'zh-TW', 'zh-CN', 'tr-TR', 'ru-RU', 'pl-PL', 'sv-SE', 'da-DK', 'nb-NO', 'fi-FI'
-];
-
-/** Map baobaorili / folder locale codes → appshots project language codes */
+/**
+ * Map folder / YAML locale tokens → comparable canonical form.
+ * Portuguese: App Store / capture use pt-BR; project UI often has short `pt` — both → `pt`.
+ * Chinese: zh-CN → zh, zh-TW → zh-tw (must stay distinct).
+ */
 const LOCALE_TO_PROJECT = {
     'en': 'en',
     'en-us': 'en',
     'en-US': 'en',
+    'en-gb': 'en-gb',
+    'en-GB': 'en-gb',
     'zh': 'zh',
     'zh-cn': 'zh',
     'zh-CN': 'zh',
@@ -29,9 +34,12 @@ const LOCALE_TO_PROJECT = {
     'es-ES': 'es',
     'ja': 'ja',
     'ko': 'ko',
+    // pt / pt-BR / pt-br all compare as `pt` (one Portuguese in store capture tree)
     'pt': 'pt',
-    'pt-br': 'pt-br',
-    'pt-BR': 'pt-br',
+    'pt-br': 'pt',
+    'pt-BR': 'pt',
+    'pt-pt': 'pt',
+    'pt-PT': 'pt',
     'it': 'it',
     'it-it': 'it',
     'it-IT': 'it',
@@ -57,18 +65,107 @@ const LOCALE_TO_PROJECT = {
     'nb': 'no',
     'nb-no': 'no',
     'nb-NO': 'no',
+    'nn': 'no',
+    'nn-no': 'no',
     'fi': 'fi',
     'fi-fi': 'fi',
     'fi-FI': 'fi'
 };
 
 const SIZE_FOLDER_RE = /^(5\.5|6\.5|6\.7|6\.9|5_5|6_5|6_7|6_9)$/;
+/** Optional numeric order in filename only (screenshot-1.png, 01-home.png) — not product-specific. */
 const SCREENSHOT_INDEX_RE = /(?:^|[_\-\s.])(?:screenshot[-_]?|shot[-_]?|screen[-_]?)?0*(\d+)(?:\.[a-z0-9]+)?$/i;
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
+const YAML_EXT_RE = /\.(ya?ml)$/i;
+
+/** Basename without extension, lowercased — the generic slot key. */
+function imageStem(filename) {
+    return String(filename || '')
+        .replace(/^.*\//, '')
+        .replace(IMAGE_EXT_RE, '')
+        .toLowerCase();
+}
+
+function naturalCompare(a, b) {
+    return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+}
+
+/** Optional sort key from digits in the name; null if name is not number-based. */
+function numericOrderFromFilename(filename) {
+    const base = String(filename || '').replace(/^.*\//, '');
+    const m = base.match(SCREENSHOT_INDEX_RE);
+    if (m) return parseInt(m[1], 10);
+    const lead = base.match(/^0*(\d+)(?:[_\-.]|$)/);
+    if (lead) return parseInt(lead[1], 10);
+    return null;
+}
+
+/** Stems known on an existing project screenshot (display name + localized file names). */
+function screenshotStemKeys(shot) {
+    const keys = new Set();
+    if (!shot) return keys;
+    if (shot.name) keys.add(imageStem(shot.name));
+    if (shot.localizedImages) {
+        Object.values(shot.localizedImages).forEach((li) => {
+            if (li?.name) keys.add(imageStem(li.name));
+        });
+    }
+    return keys;
+}
+
+/** Find existing project slot whose name matches this stem; -1 if none. */
+function findProjectSlotByStem(stem) {
+    if (typeof state === 'undefined' || !Array.isArray(state.screenshots)) return -1;
+    const s = imageStem(stem);
+    for (let i = 0; i < state.screenshots.length; i++) {
+        if (screenshotStemKeys(state.screenshots[i]).has(s)) return i;
+    }
+    return -1;
+}
+
+/**
+ * Assign each unique filename stem a slot index.
+ * 1) Prefer existing project screenshots with the same name
+ * 2) Remaining stems: numeric order in filename if present, else natural sort of name
+ * No product-specific page lists.
+ */
+function assignStemIndices(stems) {
+    const unique = [...new Set(stems.map(imageStem).filter(Boolean))];
+    const stemToIndex = {};
+    const used = new Set();
+
+    unique.forEach((stem) => {
+        const existing = findProjectSlotByStem(stem);
+        if (existing >= 0 && !used.has(existing)) {
+            stemToIndex[stem] = existing;
+            used.add(existing);
+        }
+    });
+
+    const remaining = unique.filter((stem) => stemToIndex[stem] === undefined);
+    remaining.sort((a, b) => {
+        const na = numericOrderFromFilename(a);
+        const nb = numericOrderFromFilename(b);
+        if (na != null && nb != null && na !== nb) return na - nb;
+        if (na != null && nb == null) return -1;
+        if (na == null && nb != null) return 1;
+        return naturalCompare(a, b);
+    });
+
+    let next = 0;
+    remaining.forEach((stem) => {
+        while (used.has(next)) next++;
+        stemToIndex[stem] = next;
+        used.add(next);
+        next++;
+    });
+
+    return stemToIndex;
+}
 
 /**
  * Minimal YAML subset parser for copy files (maps + nested maps + quoted strings).
- * Enough for tooling/screenshots/copy/*.yml — not a full YAML implementation.
+ * Enough for artifacts/appstore/copys/*.yml — not a full YAML implementation.
  */
 function parseCopyYaml(text) {
     const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
@@ -85,20 +182,15 @@ function parseCopyYaml(text) {
 
     for (let raw of lines) {
         if (!raw.trim() || raw.trim().startsWith('#')) continue;
-        // strip inline comments only when not inside quotes (simple)
         const indent = raw.match(/^ */)[0].length;
         let line = raw.trim();
         if (line.startsWith('- ')) {
-            // list item: "- id: foo" or "- foo"
             const item = line.slice(2).trim();
             while (stack.length > 1 && indent <= stack[stack.length - 1].indent) {
                 stack.pop();
             }
             const parent = stack[stack.length - 1].value;
-            if (!Array.isArray(parent)) {
-                // ignore unexpected list under non-array
-                continue;
-            }
+            if (!Array.isArray(parent)) continue;
             if (item.includes(':')) {
                 const [k, ...rest] = item.split(':');
                 const obj = {};
@@ -123,7 +215,6 @@ function parseCopyYaml(text) {
         if (Array.isArray(parent)) continue;
 
         if (valRaw === '' || valRaw === '|' || valRaw === '>') {
-            // nested map or list — peek next non-empty
             let nextIndent = null;
             let nextIsList = false;
             for (let j = lines.indexOf(raw) + 1; j < lines.length; j++) {
@@ -148,26 +239,200 @@ function parseCopyYaml(text) {
     return root;
 }
 
+/**
+ * Languages where region/script changes meaning (must not collapse zh-TW → zh).
+ * Portuguese is NOT here: pt-BR and pt are treated as the same store language.
+ */
+const MULTI_VARIANT_PRIMARY = new Set(['zh', 'en']);
+
+/** Normalize unicode dashes/underscores to ASCII hyphen; strip ZWSP etc. */
+function sanitizeLocaleToken(code) {
+    return String(code || '')
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
+        .trim()
+        .replace(/\\/g, '/')
+        .replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, '-')
+        .replace(/_/g, '-');
+}
+
+/**
+ * Normalize any locale token to a comparable form.
+ * Examples: ru-RU → ru, pt-BR → pt, de-DE → de, zh-CN → zh, zh-TW → zh-tw, nb-NO → no.
+ */
 function normalizeProjectLang(code) {
     if (!code) return null;
-    const raw = String(code).trim();
+    const raw = sanitizeLocaleToken(code);
+    if (!raw) return null;
     if (LOCALE_TO_PROJECT[raw]) return LOCALE_TO_PROJECT[raw];
-    const lower = raw.toLowerCase();
-    if (LOCALE_TO_PROJECT[lower]) return LOCALE_TO_PROJECT[lower];
-    // try replacing underscore
-    const dashed = lower.replace(/_/g, '-');
+
+    const dashed = raw.toLowerCase();
     if (LOCALE_TO_PROJECT[dashed]) return LOCALE_TO_PROJECT[dashed];
-    return lower;
+
+    // Case variants of known keys (Pt-BR, RU-ru, …)
+    for (const [k, v] of Object.entries(LOCALE_TO_PROJECT)) {
+        if (k.toLowerCase() === dashed) return v;
+    }
+
+    const parts = dashed.split('-').filter(Boolean);
+    const primary = parts[0] || dashed;
+
+    // Known multi-variant with region/script: keep full dashed form unless mapped above
+    if (parts.length > 1 && MULTI_VARIANT_PRIMARY.has(primary)) {
+        return dashed;
+    }
+
+    // Primary mapped (nb → no, ru → ru, pt → pt)
+    if (LOCALE_TO_PROJECT[primary]) return LOCALE_TO_PROJECT[primary];
+
+    // Unknown single-variant region tag → primary (xx-YY → xx)
+    if (parts.length > 1 && !MULTI_VARIANT_PRIMARY.has(primary)) {
+        return primary;
+    }
+    return dashed;
+}
+
+/** Project language codes as selected in the app (preserve order & canonical form). */
+function getProjectLanguages() {
+    if (typeof state !== 'undefined' && Array.isArray(state.projectLanguages) && state.projectLanguages.length) {
+        return state.projectLanguages.map((l) => sanitizeLocaleToken(l)).filter(Boolean);
+    }
+    return ['en'];
+}
+
+/**
+ * Score how well a folder/file locale token matches a project language code.
+ * Higher is better; 0 = no match.
+ *
+ * Explicitly supports: ru-RU ↔ ru, pt-BR ↔ pt, de-DE ↔ de, zh-CN ↔ zh
+ * (not zh-TW ↔ zh).
+ */
+function localeMatchScore(token, projectLang) {
+    if (!token || !projectLang) return 0;
+    const raw = sanitizeLocaleToken(token);
+    const pl = sanitizeLocaleToken(projectLang);
+    const tokenLower = raw.toLowerCase();
+    const plLower = pl.toLowerCase();
+    const tokenNorm = normalizeProjectLang(raw);
+    const plNorm = normalizeProjectLang(pl);
+
+    if (!tokenNorm || !plNorm) return 0;
+
+    // Exact string
+    if (raw === pl || tokenLower === plLower) return 100;
+    // Same canonical form (ru-RU↔ru, pt-BR↔pt, zh-CN↔zh)
+    if (tokenNorm === plNorm) return 90;
+    // Primary-only soft match for single-variant langs:
+    // folder "pt-BR" / "ru-RU" vs project "pt" / "ru"
+    const tokenPrimary = tokenNorm.split('-')[0];
+    const plPrimary = plNorm.split('-')[0];
+    if (
+        tokenPrimary &&
+        tokenPrimary === plPrimary &&
+        !MULTI_VARIANT_PRIMARY.has(tokenPrimary)
+    ) {
+        return 70;
+    }
+    return 0;
+}
+
+/**
+ * All project language codes that match a folder/YAML locale token.
+ * If the project has BOTH `ru` and `ru-RU` (or `pt` and `pt-br`), a single
+ * `ru-RU.yml` / `pt-BR/` source fills **every** equivalent project language.
+ * zh vs zh-tw stay distinct (different canonical norms).
+ */
+function matchAllProjectLanguages(folderOrFileLocale) {
+    if (!folderOrFileLocale) return [];
+    const raw = sanitizeLocaleToken(folderOrFileLocale);
+    if (!raw) return [];
+
+    const hits = [];
+    for (const pl of getProjectLanguages()) {
+        const score = localeMatchScore(raw, pl);
+        if (score > 0) hits.push({ pl, score });
+    }
+    hits.sort((a, b) => b.score - a.score || a.pl.length - b.pl.length);
+    return hits.map((h) => h.pl);
+}
+
+/**
+ * Best single project language for a token (first of matchAll).
+ */
+function matchToProjectLanguage(folderOrFileLocale) {
+    const all = matchAllProjectLanguages(folderOrFileLocale);
+    return all[0] || null;
+}
+
+/** Project langs that share the same canonical form (duplicates like ru + ru-RU). */
+function findEquivalentProjectLanguageGroups() {
+    const groups = new Map(); // norm → [project codes]
+    for (const pl of getProjectLanguages()) {
+        const n = normalizeProjectLang(pl);
+        if (!n) continue;
+        if (!groups.has(n)) groups.set(n, []);
+        groups.get(n).push(pl);
+    }
+    return [...groups.values()].filter((g) => g.length > 1);
+}
+
+/**
+ * Resolve path segments from a File (browser webkitdirectory or Tauri path).
+ */
+function getFilePathParts(file) {
+    const relRaw =
+        (file && (file.webkitRelativePath || file.relativePath || file.path || file.name)) || '';
+    let rel = sanitizeLocaleToken(relRaw).replace(/\\/g, '/');
+    // sanitizeLocaleToken lowercases? No - only dash fix. Good.
+    rel = String(relRaw || '')
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
+        .replace(/\\/g, '/')
+        .replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, '-');
+    let parts = rel.split('/').filter(Boolean);
+    // Drop Windows drive "C:"
+    if (parts[0] && /^[A-Za-z]:$/.test(parts[0])) parts = parts.slice(1);
+    return parts;
+}
+
+/**
+ * Find a locale directory segment in path parts.
+ * Supports: en/a.png | 6.9/en/a.png | screenshots/ru-RU/a.png | abs paths
+ * Returns all equivalent project languages for that folder token.
+ */
+function findLocaleSegment(parts) {
+    if (!parts || parts.length < 2) return null;
+    // Prefer deepest non-file segment that matches a project language
+    for (let i = parts.length - 2; i >= 0; i--) {
+        const seg = parts[i];
+        if (!seg || SIZE_FOLDER_RE.test(seg)) continue;
+        // Skip obvious non-locale path junk
+        if (/^(users|home|artifacts|screenshots|appstore|storeshots|volumes|private|var|tmp)$/i.test(seg)) {
+            continue;
+        }
+        const projectLangs = matchAllProjectLanguages(seg);
+        if (projectLangs.length) {
+            return {
+                folderToken: seg,
+                projectLangs,
+                projectLang: projectLangs[0],
+                name: parts[parts.length - 1]
+            };
+        }
+    }
+    return null;
+}
+
+/** Looks like a BCP47 locale folder name (en, pt-BR, zh-Hans, …). */
+function looksLikeLocaleDir(seg) {
+    if (!seg || SIZE_FOLDER_RE.test(seg)) return false;
+    return /^[a-z]{2,3}([-_][a-zA-Z0-9]{2,8}){0,2}$/i.test(seg);
 }
 
 function ensureAppLocalesInLanguageTables() {
-    // Extend global languageFlags / languageNames when present
     if (typeof languageFlags === 'undefined' || typeof languageNames === 'undefined') return;
 
     const extras = {
         'en': { flag: '🇺🇸', name: 'English (US)' },
         'de': { flag: '🇩🇪', name: 'German' },
-        'de-de': { flag: '🇩🇪', name: 'German' },
         'fr': { flag: '🇫🇷', name: 'French' },
         'es': { flag: '🇪🇸', name: 'Spanish' },
         'ja': { flag: '🇯🇵', name: 'Japanese' },
@@ -186,13 +451,11 @@ function ensureAppLocalesInLanguageTables() {
         'fi': { flag: '🇫🇮', name: 'Finnish' }
     };
 
-    // Prefer short project codes; also accept dotted long forms as aliases via LOCALE_TO_PROJECT
     Object.entries(extras).forEach(([code, meta]) => {
         if (!languageFlags[code]) languageFlags[code] = meta.flag;
         if (!languageNames[code]) languageNames[code] = meta.name;
     });
 
-    // Map long codes to flags for display if user adds them directly
     ['de-DE', 'fr-FR', 'es-ES', 'pt-BR', 'it-IT', 'nl-NL', 'zh-CN', 'zh-TW',
         'tr-TR', 'ru-RU', 'pl-PL', 'sv-SE', 'da-DK', 'nb-NO', 'fi-FI'].forEach((code) => {
         const short = normalizeProjectLang(code);
@@ -203,119 +466,173 @@ function ensureAppLocalesInLanguageTables() {
     });
 }
 
-function detectPreferredSizeFolder(topLevelDirs) {
-    const sizes = topLevelDirs.filter((d) => SIZE_FOLDER_RE.test(d));
-    if (sizes.length === 0) return null;
-    const preferred = ['6.9', '6.7', '6.5', '5.5'];
-    for (const p of preferred) {
-        if (sizes.includes(p)) return p;
-        const alt = p.replace('.', '_');
-        if (sizes.includes(alt)) return alt;
-    }
-    return sizes.sort()[0];
+/**
+ * Drop optional leading size segment (5.5 / 6.9 / …) so matching is language-only.
+ * Path segments are after the webkitdirectory root name.
+ */
+function stripOptionalSizePrefix(parts) {
+    if (!parts || !parts.length) return parts || [];
+    if (SIZE_FOLDER_RE.test(parts[0])) return parts.slice(1);
+    return parts;
 }
 
 /**
- * Parse FileList (webkitdirectory) into:
- * { byLang: { en: [{index, name, file}], ... }, sizeUsed, warnings }
+ * Parse FileList (webkitdirectory) into language-matched screenshot plan.
+ *
+ * Languages: only project-selected langs ↔ folder locale dirs.
+ * Screenshots: same **filename** (stem) across langs → same slot.
+ *   e.g. en/profile.png + zh-CN/profile.png → one screenshot, two locales.
+ * Order: match existing project shot names when possible; else numeric
+ *   prefix in filename if any; else natural sort of the name. No hardcoded page list.
+ *
+ * { byLang, stemOrder, projectLanguages, matched, missing, ignoredFolderLangs, warnings }
  */
 function parseScreenshotFolderFiles(fileList) {
+    const projectLanguages = getProjectLanguages();
     const files = Array.from(fileList || []).filter((f) => IMAGE_EXT_RE.test(f.name));
     const warnings = [];
     if (files.length === 0) {
-        return { byLang: {}, sizeUsed: null, warnings: ['No image files found in the selected folder.'] };
+        return {
+            byLang: {},
+            stemOrder: [],
+            projectLanguages,
+            matched: [],
+            missing: projectLanguages.slice(),
+            ignoredFolderLangs: [],
+            warnings: ['No image files found in the selected folder.']
+        };
     }
 
-    // Detect structure from webkitRelativePath
-    const paths = files.map((f) => ({
-        file: f,
-        rel: (f.webkitRelativePath || f.name).replace(/\\/g, '/')
-    }));
+    // Pass 1: collect (lang, stem, file). Locale dir may sit anywhere in the path
+    // (webkit root/en/…, screenshots/ru-RU/…, absolute Tauri paths, …).
+    const collected = []; // { projectLang, folderLang, stem, name, file }
+    const seenFolderLangs = new Set();
+    let sampleRel = '';
 
-    const firstParts = paths.map((p) => p.rel.split('/').filter(Boolean));
-    // Drop root folder name (always first segment from webkitdirectory)
-    const stripped = firstParts.map((parts) => (parts.length > 1 ? parts.slice(1) : parts));
+    for (const file of files) {
+        const parts = getFilePathParts(file);
+        if (!sampleRel) {
+            sampleRel =
+                file.webkitRelativePath || file.relativePath || file.path || file.name || '';
+        }
+        if (parts.length < 2) continue; // need at least …/<lang>/<file>
 
-    const topDirs = [...new Set(stripped.map((p) => p[0]).filter(Boolean))];
-    const sizeUsed = detectPreferredSizeFolder(topDirs);
+        for (let s = 0; s < parts.length - 1; s++) {
+            if (looksLikeLocaleDir(parts[s])) seenFolderLangs.add(parts[s]);
+        }
+
+        const hit = findLocaleSegment(parts);
+        if (!hit) continue;
+
+        const stem = imageStem(hit.name);
+        if (!stem) continue;
+
+        // Fan-out: ru-RU folder → both project `ru` and `ru-RU` if both selected
+        for (const projectLang of hit.projectLangs) {
+            collected.push({
+                projectLang,
+                folderLang: hit.folderToken,
+                stem,
+                name: hit.name,
+                file
+            });
+        }
+    }
+
+    // Pass 2: same filename stem → same index (cross-language)
+    const stemToIndex = assignStemIndices(collected.map((c) => c.stem));
+    const stemOrder = Object.entries(stemToIndex)
+        .sort((a, b) => a[1] - b[1])
+        .map(([stem]) => stem);
 
     const byLang = {};
+    const duplicateKeys = new Set();
 
-    for (let i = 0; i < paths.length; i++) {
-        const { file } = paths[i];
-        let parts = stripped[i];
-        if (!parts || parts.length === 0) continue;
+    for (const item of collected) {
+        const index = stemToIndex[item.stem];
+        if (index == null) continue;
 
-        // If size folders at top, only take preferred size
-        if (sizeUsed && SIZE_FOLDER_RE.test(parts[0])) {
-            if (parts[0] !== sizeUsed) continue;
-            parts = parts.slice(1);
-        }
-
-        // Expect: <lang>/<file> or <lang>/<...>/<file>
-        if (parts.length < 2) {
-            warnings.push(`Skipped (need language folder): ${file.name}`);
+        if (!byLang[item.projectLang]) byLang[item.projectLang] = [];
+        const dup = byLang[item.projectLang].find((x) => x.index === index || x.stem === item.stem);
+        if (dup) {
+            const key = `${item.projectLang}#${item.stem}`;
+            if (!duplicateKeys.has(key)) {
+                duplicateKeys.add(key);
+                warnings.push(`Duplicate ${item.folderLang}/${item.name}; keeping first.`);
+            }
             continue;
         }
-
-        const langRaw = parts[0];
-        const lang = normalizeProjectLang(langRaw);
-        if (!lang) {
-            warnings.push(`Unknown language folder: ${langRaw}`);
-            continue;
-        }
-
-        const base = parts[parts.length - 1];
-        const index = resolveScreenshotIndex(base, parts);
-        if (index == null) {
-            warnings.push(`Could not map order for: ${langRaw}/${base}`);
-            continue;
-        }
-
-        if (!byLang[lang]) byLang[lang] = [];
-        byLang[lang].push({ index, name: base, file, lang });
+        byLang[item.projectLang].push({
+            index,
+            stem: item.stem,
+            name: item.name,
+            file: item.file,
+            lang: item.projectLang,
+            folderLang: item.folderLang
+        });
     }
 
-    // Sort each language by index
     Object.keys(byLang).forEach((lang) => {
         byLang[lang].sort((a, b) => a.index - b.index);
     });
 
-    return { byLang, sizeUsed, warnings };
-}
+    const matched = projectLanguages.filter((pl) => byLang[pl] && byLang[pl].length > 0);
+    const missing = projectLanguages.filter((pl) => !byLang[pl] || byLang[pl].length === 0);
+    const ignoredFolderLangs = [...seenFolderLangs].filter((token) => !matchToProjectLanguage(token));
+    const equivGroups = findEquivalentProjectLanguageGroups();
 
-function resolveScreenshotIndex(filename, pathParts) {
-    // screenshot-1.png, 01.png, 1-home.png
-    const m = filename.match(SCREENSHOT_INDEX_RE);
-    if (m) return Math.max(0, parseInt(m[1], 10) - 1);
-
-    // Leading digits: 01-home-timeline.png
-    const lead = filename.match(/^0*(\d+)/);
-    if (lead) return Math.max(0, parseInt(lead[1], 10) - 1);
-
-    // Page id stem match against known order from window.BATCH_PAGE_ORDER if set
-    const stem = filename.replace(IMAGE_EXT_RE, '').toLowerCase();
-    const order = window.BATCH_PAGE_ORDER || [];
-    const byId = order.findIndex((id) => id.toLowerCase() === stem || stem.endsWith(id.toLowerCase()));
-    if (byId >= 0) return byId;
-
-    // path contains page id
-    for (let i = 0; i < order.length; i++) {
-        if (pathParts.some((p) => p.toLowerCase() === order[i].toLowerCase())) return i;
+    if (equivGroups.length) {
+        warnings.push(
+            `Project has equivalent language codes (import fills all): ${equivGroups.map((g) => g.join(' ≈ ')).join('; ')}.`
+        );
     }
 
-    return null;
+    if (matched.length === 0 && seenFolderLangs.size === 0) {
+        warnings.push('No language folders found. Expected: <lang>/<name>.png under the selected root.');
+        if (sampleRel) warnings.push(`Sample path: ${sampleRel}`);
+    } else if (matched.length === 0) {
+        warnings.push(
+            `Folder languages (${[...seenFolderLangs].join(', ')}) did not match project languages (${projectLanguages.join(', ')}).`
+        );
+    }
+    if (missing.length) {
+        warnings.push(`No folder matched project language(s): ${missing.join(', ')}.`);
+    }
+
+    return {
+        byLang,
+        stemOrder,
+        projectLanguages,
+        matched,
+        missing,
+        ignoredFolderLangs,
+        seenFolderLangs: [...seenFolderLangs],
+        matchDebug,
+        matcherVersion: BATCH_IMPORT_MATCHER_VERSION,
+        warnings
+    };
 }
 
 /**
- * Parse copy YAML file(s) into:
- * { locales: { zh: { brand, pages: { id: {title, subtitle} } } }, pageOrder: [], warnings }
+ * Locale token from a copy filename: zh-CN.yml → zh-CN, en.yml → en.
+ * index.yml is not a locale file.
+ */
+function localeTokenFromCopyFilename(name) {
+    const base = String(name).replace(/^.*\//, '').replace(/\.(ya?ml|txt|md)$/i, '');
+    if (!base || /^index$/i.test(base) || /^readme$/i.test(base)) return null;
+    return base;
+}
+
+/**
+ * Parse copy YAML file(s). Only locales matching project languages are kept.
+ * { locales, pageOrder, projectLanguages, matched, missing, ignoredLocales, warnings }
  */
 function parseCopyImportFiles(fileContents) {
-    // fileContents: [{ name, text }]
+    const projectLanguages = getProjectLanguages();
     const warnings = [];
     const locales = {};
     let pageOrder = [];
+    const seenSourceLocales = new Set();
 
     for (const { name, text } of fileContents) {
         let data;
@@ -326,52 +643,83 @@ function parseCopyImportFiles(fileContents) {
             continue;
         }
 
-        // index.yml: pages list
+        // index.yml: pages list (order only)
         if (Array.isArray(data.pages) && data.pages[0] && (data.pages[0].id || typeof data.pages[0] === 'object')) {
             pageOrder = data.pages.map((p) => (typeof p === 'string' ? p : p.id)).filter(Boolean);
             continue;
         }
 
-        // multi-locale root: { "zh-CN": { brand, pages }, en: {...} }
-        const looksMulti = Object.keys(data).some((k) => data[k] && typeof data[k] === 'object' && data[k].pages);
-        if (looksMulti && !data.locale && !data.pages?.['home-timeline'] && !data.brand) {
-            // careful: single-locale also has pages map
-        }
-
-        // single locale file
+        // single locale file with pages map
         if (data.pages && typeof data.pages === 'object' && !Array.isArray(data.pages)) {
-            const localeKey = data.locale || name.replace(/\.(ya?ml|txt|md)$/i, '');
-            const lang = normalizeProjectLang(localeKey);
-            if (!lang) {
-                warnings.push(`Unknown locale in ${name}: ${localeKey}`);
+            const localeKey = data.locale || localeTokenFromCopyFilename(name);
+            if (!localeKey) {
+                warnings.push(`Could not determine locale for ${name}`);
                 continue;
             }
-            locales[lang] = {
-                brand: data.brand || '',
-                pages: data.pages,
-                sourceLocale: localeKey
-            };
+            seenSourceLocales.add(localeKey);
+            // Fan-out: ru-RU.yml → project `ru` AND `ru-RU` if both selected
+            const projectLangs = matchAllProjectLanguages(localeKey);
+            for (const projectLang of projectLangs) {
+                locales[projectLang] = {
+                    brand: data.brand || '',
+                    pages: data.pages,
+                    sourceLocale: localeKey
+                };
+            }
             if (!pageOrder.length) pageOrder = Object.keys(data.pages);
             continue;
         }
 
-        // multi-locale map without array pages
+        // multi-locale map: { "zh-CN": { brand, pages }, en: {...} }
         let multiCount = 0;
         for (const [k, v] of Object.entries(data)) {
             if (v && typeof v === 'object' && v.pages && typeof v.pages === 'object' && !Array.isArray(v.pages)) {
-                const lang = normalizeProjectLang(k);
-                if (!lang) continue;
-                locales[lang] = { brand: v.brand || '', pages: v.pages, sourceLocale: k };
+                seenSourceLocales.add(k);
+                const projectLangs = matchAllProjectLanguages(k);
+                for (const projectLang of projectLangs) {
+                    locales[projectLang] = { brand: v.brand || '', pages: v.pages, sourceLocale: k };
+                    multiCount++;
+                }
                 if (!pageOrder.length) pageOrder = Object.keys(v.pages);
-                multiCount++;
             }
         }
-        if (multiCount === 0) {
+        if (multiCount === 0 && !data.pages) {
             warnings.push(`No pages found in ${name}`);
         }
     }
 
-    return { locales, pageOrder, warnings };
+    const matched = projectLanguages.filter((pl) => locales[pl]);
+    const missing = projectLanguages.filter((pl) => !locales[pl]);
+    const ignoredLocales = [...seenSourceLocales].filter((token) => !matchToProjectLanguage(token));
+    const equivGroups = findEquivalentProjectLanguageGroups();
+
+    if (equivGroups.length) {
+        warnings.push(
+            `Project has equivalent language codes (import fills all): ${equivGroups.map((g) => g.join(' ≈ ')).join('; ')}.`
+        );
+    }
+
+    if (matched.length === 0 && seenSourceLocales.size === 0) {
+        warnings.push('No locale YAML found. Expected files like en.yml, zh-CN.yml matching project languages.');
+    } else if (matched.length === 0) {
+        warnings.push(
+            `YAML locales (${[...seenSourceLocales].join(', ')}) did not match project languages (${projectLanguages.join(', ')}).`
+        );
+    }
+    if (missing.length) {
+        warnings.push(`No YAML matched project language(s): ${missing.join(', ')}.`);
+    }
+
+    return {
+        locales,
+        pageOrder,
+        projectLanguages,
+        matched,
+        missing,
+        ignoredLocales,
+        matcherVersion: BATCH_IMPORT_MATCHER_VERSION,
+        warnings
+    };
 }
 
 function readFileAsText(file) {
@@ -402,34 +750,49 @@ function loadImageFromDataURL(dataUrl) {
 }
 
 /**
- * Apply parsed screenshots into state (replace by index + language).
- * Creates blank screenshots if needed.
+ * Ensure screenshot slots exist for planned items; name each slot after the file stem.
+ */
+function ensureScreenshotSlotsFromPlan(byLang) {
+    const byIndex = new Map(); // index → stem (prefer first name seen)
+    Object.values(byLang).forEach((list) => {
+        list.forEach((item) => {
+            if (!byIndex.has(item.index)) {
+                byIndex.set(item.index, item.stem || imageStem(item.name));
+            }
+        });
+    });
+    if (!byIndex.size) return;
+
+    const maxIndex = Math.max(...byIndex.keys());
+    while (state.screenshots.length <= maxIndex) {
+        const idx = state.screenshots.length;
+        const stem = byIndex.get(idx) || `screen-${idx + 1}`;
+        createNewScreenshot(null, null, stem, state.projectLanguages[0] || 'en', 'iPhone');
+    }
+    // Rename existing empty/generic slots when we know the stem
+    byIndex.forEach((stem, index) => {
+        const shot = state.screenshots[index];
+        if (!shot) return;
+        if (!shot.name || /^Blank Screen$/i.test(shot.name) || /^Screen \d+$/i.test(shot.name)) {
+            shot.name = stem;
+        }
+    });
+}
+
+/**
+ * Apply parsed screenshots into state for matched project languages only.
+ * Does not add new project languages. Slots are aligned by filename stem.
  */
 async function applyBatchScreenshots(byLang, options = {}) {
     const { replaceExisting = true, createMissingSlots = true } = options;
-    let maxIndex = -1;
-    Object.values(byLang).forEach((list) => {
-        list.forEach((item) => {
-            if (item.index > maxIndex) maxIndex = item.index;
-        });
-    });
 
-    // Ensure languages exist
-    Object.keys(byLang).forEach((lang) => {
-        if (typeof addProjectLanguage === 'function' && !state.projectLanguages.includes(lang)) {
-            addProjectLanguage(lang);
-        }
-    });
-
-    // Ensure screenshot slots
     if (createMissingSlots) {
-        while (state.screenshots.length <= maxIndex) {
-            createNewScreenshot(null, null, `Screen ${state.screenshots.length + 1}`, state.projectLanguages[0] || 'en', 'iPhone');
-        }
+        ensureScreenshotSlotsFromPlan(byLang);
     }
 
     let applied = 0;
     for (const [lang, list] of Object.entries(byLang)) {
+        if (!getProjectLanguages().includes(lang) && !matchToProjectLanguage(lang)) continue;
         for (const item of list) {
             if (item.index >= state.screenshots.length) continue;
             const dataUrl = await readFileAsDataURL(item.file);
@@ -438,7 +801,9 @@ async function applyBatchScreenshots(byLang, options = {}) {
             if (!shot.localizedImages) shot.localizedImages = {};
             if (!replaceExisting && shot.localizedImages[lang]?.image) continue;
             shot.localizedImages[lang] = { image: img, src: dataUrl, name: item.name };
-            // legacy
+            if (item.stem && (!shot.name || /^Blank Screen$/i.test(shot.name) || /^Screen \d+$/i.test(shot.name))) {
+                shot.name = item.stem;
+            }
             if (!shot.image) shot.image = img;
             applied++;
         }
@@ -452,34 +817,38 @@ async function applyBatchScreenshots(byLang, options = {}) {
 }
 
 /**
- * Apply copy titles/subtitles by page order → screenshot index.
+ * Apply copy titles/subtitles by **page key name** → screenshot name (stem).
+ * e.g. YAML pages.profile matches screenshot named profile / profile.png.
+ * Does not use a hardcoded page list or positional order alone.
  */
 function applyBatchCopy(localesMap, pageOrder, options = {}) {
-    const { enableText = true } = options;
+    const { enableText = true, createMissingSlots = true } = options;
     if (!pageOrder || !pageOrder.length) {
-        // fallback to first locale page keys
         const first = Object.values(localesMap)[0];
         pageOrder = first ? Object.keys(first.pages) : [];
     }
-    window.BATCH_PAGE_ORDER = pageOrder.slice();
 
-    // Ensure languages + slots
-    Object.keys(localesMap).forEach((lang) => {
-        if (typeof addProjectLanguage === 'function' && !state.projectLanguages.includes(lang)) {
-            addProjectLanguage(lang);
-        }
-    });
-
-    while (state.screenshots.length < pageOrder.length) {
-        createNewScreenshot(null, null, pageOrder[state.screenshots.length] || `Screen ${state.screenshots.length + 1}`, state.projectLanguages[0] || 'en', 'iPhone');
+    // Ensure a slot exists for each page key (named after the key) if missing
+    if (createMissingSlots) {
+        pageOrder.forEach((pageId) => {
+            const stem = imageStem(pageId);
+            if (findProjectSlotByStem(stem) >= 0) return;
+            createNewScreenshot(null, null, stem, state.projectLanguages[0] || 'en', 'iPhone');
+        });
     }
 
     let applied = 0;
+    let unmatched = 0;
     for (const [lang, pack] of Object.entries(localesMap)) {
-        pageOrder.forEach((pageId, index) => {
-            if (index >= state.screenshots.length) return;
+        if (!getProjectLanguages().includes(lang) && !matchToProjectLanguage(lang)) continue;
+        pageOrder.forEach((pageId) => {
             const entry = pack.pages[pageId];
             if (!entry) return;
+            const index = findProjectSlotByStem(pageId);
+            if (index < 0) {
+                unmatched++;
+                return;
+            }
             const shot = state.screenshots[index];
             if (!shot.text) return;
             if (enableText) {
@@ -498,10 +867,6 @@ function applyBatchCopy(localesMap, pageOrder, options = {}) {
                 shot.text.subheadlines[lang] = String(entry.subtitle);
                 applied++;
             }
-            // optional: store brand on first screen only
-            if (index === 0 && pack.brand && entry.title == null) {
-                // no-op
-            }
         });
     }
 
@@ -510,14 +875,20 @@ function applyBatchCopy(localesMap, pageOrder, options = {}) {
     if (typeof updateLanguageMenu === 'function') updateLanguageMenu();
     if (typeof updateCanvas === 'function') updateCanvas();
     if (typeof saveState === 'function') saveState();
-    return applied;
+    return { applied, unmatched };
 }
 
 function showBatchImportModal() {
     const modal = document.getElementById('batch-import-modal');
     if (modal) modal.classList.add('visible');
+    const langs = getProjectLanguages();
     const log = document.getElementById('batch-import-log');
-    if (log) log.innerHTML = '<p class="batch-import-hint">Choose a screenshots folder and/or copy YAML files, review the plan, then apply.</p>';
+    if (log) {
+        log.innerHTML =
+            `<p class="batch-import-hint">Project languages (${langs.length}): ` +
+            `<strong>${langs.map((l) => `${languageFlags?.[l] || ''} ${l}`).join(', ')}</strong>. ` +
+            `Pick a folder — we match language dirs / YAML files to these only.</p>`;
+    }
 }
 
 function closeBatchImportModal() {
@@ -539,64 +910,90 @@ function appendBatchLog(line, cls = '') {
     log.appendChild(p);
 }
 
-// Pending plans stored for confirm
 window.__batchShotPlan = null;
 window.__batchCopyPlan = null;
+
+function formatLangList(langs) {
+    if (!langs || !langs.length) return 'none';
+    return langs.map((l) => `${languageFlags?.[l] || ''} ${l}`).join(', ');
+}
 
 async function onBatchScreenshotsFolderSelected(fileList) {
     const plan = parseScreenshotFolderFiles(fileList);
     window.__batchShotPlan = plan;
-    const langs = Object.keys(plan.byLang);
-    let total = 0;
-    langs.forEach((l) => { total += plan.byLang[l].length; });
 
-    let html = `<p><strong>Screenshots plan</strong></p>`;
-    if (plan.sizeUsed) html += `<p>Using size folder: <code>${plan.sizeUsed}</code></p>`;
-    html += `<p>Languages: ${langs.map((l) => `${languageFlags?.[l] || ''} ${l} (${plan.byLang[l].length})`).join(', ') || 'none'}</p>`;
+    let total = 0;
+    plan.matched.forEach((l) => {
+        total += plan.byLang[l].length;
+    });
+
+    let html = `<p><strong>Screenshots plan</strong> — same filename → same slot across languages</p>`;
+    html += `<p class="batch-import-hint">matcher ${escapeHtml(plan.matcherVersion || '?')}</p>`;
+    html += `<p>Project (${plan.projectLanguages.length}): ${formatLangList(plan.projectLanguages)}</p>`;
+    html += `<p>Matched langs (${plan.matched.length}): ${formatLangList(plan.matched) || 'none'}</p>`;
+    if (plan.seenFolderLangs && plan.seenFolderLangs.length) {
+        html += `<p class="batch-import-hint">Folder locale dirs seen: ${plan.seenFolderLangs.map((t) => `<code>${escapeHtml(t)}</code>`).join(', ')}</p>`;
+    }
+    if (plan.stemOrder && plan.stemOrder.length) {
+        html += `<p>Files (by name): ${plan.stemOrder.map((s) => `<code>${escapeHtml(s)}</code>`).join(', ')}</p>`;
+    }
+    if (plan.missing.length) {
+        html += `<p class="batch-warn">Missing dirs for: ${formatLangList(plan.missing)}</p>`;
+    }
+    if (plan.ignoredFolderLangs.length) {
+        html += `<p class="batch-import-hint">Folder langs ignored (not in project): ${plan.ignoredFolderLangs.join(', ')}</p>`;
+    }
     html += `<p>Images mapped: <strong>${total}</strong></p>`;
+    plan.matched.forEach((l) => {
+        const list = plan.byLang[l];
+        const names = list.map((x) => x.stem || imageStem(x.name)).join(', ');
+        html += `<p class="batch-import-hint">${languageFlags?.[l] || ''} ${l}: ${list.length} — ${escapeHtml(names)}</p>`;
+    });
     if (plan.warnings.length) {
-        html += `<p class="batch-warn">${plan.warnings.slice(0, 8).map((w) => escapeHtml(w)).join('<br>')}</p>`;
-        if (plan.warnings.length > 8) html += `<p class="batch-warn">…and ${plan.warnings.length - 8} more</p>`;
+        html += `<p class="batch-warn">${plan.warnings.slice(0, 10).map((w) => escapeHtml(w)).join('<br>')}</p>`;
+        if (plan.warnings.length > 10) {
+            html += `<p class="batch-warn">…and ${plan.warnings.length - 10} more</p>`;
+        }
     }
     setBatchLog(html);
 }
 
 async function onBatchCopyFilesSelected(fileList) {
-    const files = Array.from(fileList || []).filter((f) => /\.(ya?ml|txt|md)$/i.test(f.name) || f.name === 'index.yml');
-    if (!files.length) {
-        setBatchLog('<p class="batch-warn">No YAML files found. Select a folder of <code>*.yml</code> or multi-select locale files.</p>');
+    const all = Array.from(fileList || []);
+    let ymlFiles = all.filter((f) => YAML_EXT_RE.test(f.name));
+    if (!ymlFiles.length) {
+        setBatchLog(
+            '<p class="batch-warn">No YAML files found. Select the copy folder (e.g. <code>artifacts/appstore/copys/</code>) or multi-select locale <code>*.yml</code> files.</p>'
+        );
         return;
     }
+
     const contents = [];
-    for (const f of files) {
-        // skip non-copy
-        if (/index\.ya?ml$/i.test(f.name) || f.webkitRelativePath?.includes('/index.yml')) {
-            contents.push({ name: f.name, text: await readFileAsText(f) });
-            continue;
-        }
-        if (/\.ya?ml$/i.test(f.name) || /copy/i.test(f.webkitRelativePath || '')) {
-            contents.push({ name: f.name, text: await readFileAsText(f) });
-        }
-    }
-    // If directory pick included many files, prefer yml only
-    if (!contents.length) {
-        for (const f of Array.from(fileList)) {
-            if (/\.ya?ml$/i.test(f.name)) contents.push({ name: f.name, text: await readFileAsText(f) });
-        }
+    for (const f of ymlFiles) {
+        contents.push({ name: f.name, text: await readFileAsText(f) });
     }
 
     const plan = parseCopyImportFiles(contents);
     window.__batchCopyPlan = plan;
 
-    const langs = Object.keys(plan.locales);
-    let html = `<p><strong>Copy / titles plan</strong></p>`;
-    html += `<p>Locales: ${langs.map((l) => `${languageFlags?.[l] || ''} ${l}`).join(', ') || 'none'}</p>`;
+    let html = `<p><strong>Copy / titles plan</strong> (match project languages → YAML files)</p>`;
+    html += `<p>Project (${plan.projectLanguages.length}): ${formatLangList(plan.projectLanguages)}</p>`;
+    html += `<p>Matched (${plan.matched.length}): ${formatLangList(plan.matched) || 'none'}</p>`;
+    if (plan.missing.length) {
+        html += `<p class="batch-warn">Missing YAML for: ${formatLangList(plan.missing)}</p>`;
+    }
+    if (plan.ignoredLocales.length) {
+        html += `<p class="batch-import-hint">YAML locales ignored (not in project): ${plan.ignoredLocales.join(', ')}</p>`;
+    }
     html += `<p>Pages: ${(plan.pageOrder || []).map((p) => `<code>${p}</code>`).join(', ') || '—'}</p>`;
     if (plan.warnings.length) {
         html += `<p class="batch-warn">${plan.warnings.map((w) => escapeHtml(w)).join('<br>')}</p>`;
     }
-    // sample zh or en
-    const sampleLang = plan.locales.zh ? 'zh' : (plan.locales.en ? 'en' : langs[0]);
+
+    const sampleLang =
+        plan.matched.find((l) => l === 'zh' || normalizeProjectLang(l) === 'zh') ||
+        plan.matched.find((l) => l === 'en' || normalizeProjectLang(l) === 'en') ||
+        plan.matched[0];
     if (sampleLang && plan.locales[sampleLang]) {
         html += `<p class="batch-sample">Sample (${sampleLang}):</p><ul class="batch-sample-list">`;
         (plan.pageOrder || Object.keys(plan.locales[sampleLang].pages)).slice(0, 4).forEach((pid) => {
@@ -621,20 +1018,37 @@ async function applyBatchImportPlans() {
     const shot = window.__batchShotPlan;
     const copy = window.__batchCopyPlan;
     if (!shot && !copy) {
-        setBatchLog('<p class="batch-warn">Nothing to apply. Select a screenshots folder and/or copy YAML first.</p>');
+        setBatchLog(
+            '<p class="batch-warn">Nothing to apply. Select a screenshots folder and/or copy YAML first.</p>'
+        );
         return;
     }
 
     let msg = '';
-    if (copy && Object.keys(copy.locales).length) {
-        const n = applyBatchCopy(copy.locales, copy.pageOrder);
-        msg += `Applied ${n} title/subtitle fields across ${Object.keys(copy.locales).length} language(s).\n`;
+    // Screenshots first so copy can match titles onto named slots
+    if (shot && shot.matched && shot.matched.length) {
+        const filtered = {};
+        shot.matched.forEach((l) => {
+            filtered[l] = shot.byLang[l];
+        });
+        const n = await applyBatchScreenshots(filtered);
+        msg += `Applied ${n} screenshot image(s) for ${shot.matched.length} language(s): ${shot.matched.join(', ')} (matched by filename).\n`;
+    } else if (shot) {
+        msg += 'Screenshots: no project languages matched folder dirs.\n';
     }
-    if (shot && Object.keys(shot.byLang).length) {
-        const n = await applyBatchScreenshots(shot.byLang);
-        msg += `Applied ${n} screenshot image(s) across ${Object.keys(shot.byLang).length} language(s).`;
-        if (shot.sizeUsed) msg += ` (size ${shot.sizeUsed})`;
-        msg += '\n';
+
+    if (copy && copy.matched && copy.matched.length) {
+        const filtered = {};
+        copy.matched.forEach((l) => {
+            filtered[l] = copy.locales[l];
+        });
+        const { applied, unmatched } = applyBatchCopy(filtered, copy.pageOrder);
+        msg += `Applied ${applied} title/subtitle fields for ${copy.matched.length} language(s): ${copy.matched.join(', ')} (matched by page name ↔ screenshot name).\n`;
+        if (unmatched) {
+            msg += `Note: ${unmatched} page key(s) had no screenshot with the same name.\n`;
+        }
+    } else if (copy) {
+        msg += 'Copy: no project languages matched YAML files.\n';
     }
 
     setBatchLog(`<p class="batch-ok">${escapeHtml(msg).replace(/\n/g, '<br>')}</p>`);
@@ -643,14 +1057,9 @@ async function applyBatchImportPlans() {
     }
 }
 
-function ensureBaobaoProjectLanguages() {
-    ensureAppLocalesInLanguageTables();
-    // Optionally seed project with all app locales — do not force, only ensure tables support them
-}
-
 function initBatchImportUI() {
     if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
-    ensureBaobaoProjectLanguages();
+    ensureAppLocalesInLanguageTables();
 
     const openBtn = document.getElementById('batch-import-btn');
     if (openBtn) openBtn.addEventListener('click', showBatchImportModal);
@@ -679,24 +1088,10 @@ function initBatchImportUI() {
             e.target.value = '';
         });
     }
-
-    // Default page order for name-based matching (baobaorili marketing set)
-    window.BATCH_PAGE_ORDER = [
-        'home-timeline',
-        'record-breastfeeding',
-        'home-overview',
-        'home-overview-expanded',
-        'stats-7days',
-        'growth-curve',
-        'todos',
-        'family'
-    ];
 }
 
-// Auto-init when DOM ready (app.js may load first)
 if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', initBatchImportUI);
 } else {
-    // delay slightly so languageFlags exists
     setTimeout(initBatchImportUI, 0);
 }

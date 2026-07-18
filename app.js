@@ -3838,7 +3838,6 @@ function setupEventListeners() {
                     tx.onerror = () => reject(tx.error);
                 });
             }
-            alert('Import complete! Reloading...');
             location.reload();
         } catch (e) {
             console.error('Import failed:', e);
@@ -4768,6 +4767,12 @@ function closeLanguagesModal() {
     document.getElementById('languages-modal').classList.remove('visible');
 }
 
+/** Display label: "Chinese (Simplified) (zh)" — name + code for disambiguation. */
+function formatLanguageLabel(lang) {
+    const name = languageNames[lang] || lang.toUpperCase();
+    return `${name} (${lang})`;
+}
+
 function updateLanguagesList() {
     const container = document.getElementById('languages-list');
     container.innerHTML = '';
@@ -4777,13 +4782,13 @@ function updateLanguagesList() {
         item.className = 'language-item';
 
         const flag = languageFlags[lang] || '🏳️';
-        const name = languageNames[lang] || lang.toUpperCase();
+        const label = formatLanguageLabel(lang);
         const isCurrent = lang === state.currentLanguage;
         const isOnly = state.projectLanguages.length === 1;
 
         item.innerHTML = `
             <span class="flag">${flag}</span>
-            <span class="name">${name}</span>
+            <span class="name">${label}</span>
             ${isCurrent ? '<span class="current-badge">Current</span>' : ''}
             <button class="remove-btn" ${isOnly ? 'disabled' : ''} title="${isOnly ? 'Cannot remove the only language' : 'Remove language'}">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -4801,25 +4806,68 @@ function updateLanguagesList() {
     });
 }
 
+/** True if two language codes are the same store language (ru ≈ ru-RU, pt ≈ pt-BR). */
+function projectLanguagesEquivalent(a, b) {
+    if (!a || !b) return false;
+    if (a === b || a.toLowerCase() === b.toLowerCase()) return true;
+    if (typeof normalizeProjectLang === 'function') {
+        const na = normalizeProjectLang(a);
+        const nb = normalizeProjectLang(b);
+        if (na && nb && na === nb) return true;
+    }
+    const aL = a.toLowerCase().replace(/_/g, '-');
+    const bL = b.toLowerCase().replace(/_/g, '-');
+    if (aL === bL) return true;
+    // Distinct Chinese / English regional variants must not collapse
+    const multi = new Set(['zh', 'en']);
+    const aP = aL.split('-')[0];
+    const bP = bL.split('-')[0];
+    if (multi.has(aP) || multi.has(bP)) return false;
+    // pt ≈ pt-br, ru ≈ ru-ru, de ≈ de-de, nb-no ≈ no, …
+    if (aP === bP) return true;
+    if (aL.startsWith(bL + '-') || bL.startsWith(aL + '-')) return true;
+    return false;
+}
+
 function updateAddLanguageSelect() {
     const select = document.getElementById('add-language-select');
     select.innerHTML = '<option value="">Add a language...</option>';
 
-    // Add all available languages that aren't already in the project
-    Object.keys(languageNames).forEach(lang => {
-        if (!state.projectLanguages.includes(lang)) {
-            const flag = languageFlags[lang] || '🏳️';
-            const name = languageNames[lang];
-            const option = document.createElement('option');
-            option.value = lang;
-            option.textContent = `${flag} ${name}`;
-            select.appendChild(option);
+    // Prefer short project codes; skip long aliases (ru-RU, pt-BR, de-DE, …) when
+    // short form exists. Keep zh-tw / en-gb as distinct from zh / en.
+    const allCodes = Object.keys(languageNames);
+    const shortPreferred = allCodes.filter((lang) => {
+        if (lang !== lang.toLowerCase() && allCodes.includes(lang.toLowerCase())) {
+            return false;
         }
+        if (lang.includes('-')) {
+            const primary = lang.split('-')[0].toLowerCase();
+            const lowerFull = lang.toLowerCase();
+            // Only keep region variants that are meaningfully different products
+            const keepLong = new Set(['zh-tw', 'zh-TW', 'en-gb', 'en-GB']);
+            if (keepLong.has(lang) || keepLong.has(lowerFull)) return true;
+            if (allCodes.includes(primary) || allCodes.includes(primary.toLowerCase())) {
+                return false;
+            }
+        }
+        return true;
+    });
+
+    shortPreferred.forEach((lang) => {
+        if (state.projectLanguages.some((pl) => projectLanguagesEquivalent(pl, lang))) return;
+
+        const flag = languageFlags[lang] || '🏳️';
+        const option = document.createElement('option');
+        option.value = lang;
+        option.textContent = `${flag} ${formatLanguageLabel(lang)}`;
+        select.appendChild(option);
     });
 }
 
 function addProjectLanguage(lang) {
     if (!lang || state.projectLanguages.includes(lang)) return;
+    // Block ru when ru-RU already selected (and reverse) — same store language
+    if (state.projectLanguages.some((pl) => projectLanguagesEquivalent(pl, lang))) return;
 
     state.projectLanguages.push(lang);
 
@@ -6808,18 +6856,49 @@ function getCanvasDimensions() {
     return deviceDimensions[state.outputDevice];
 }
 
-function updateCanvas() {
-    saveState(); // Persist state on every update
+/** When true, updateCanvas skips IndexedDB save (export / bulk render). */
+let _suppressStateSave = false;
+/** When true, skip left/right side-preview re-renders (expensive full re-draws). */
+let _suppressSidePreviews = false;
+
+/** Reused full-res canvas for export capture (avoids thrashing the on-screen canvas). */
+let _exportCanvas = null;
+let _exportCtx = null;
+
+function getExportCanvas(dims) {
+    if (!_exportCanvas) {
+        _exportCanvas = document.createElement('canvas');
+        // Prefer desynchronized when available (less main-thread blocking); fall back cleanly
+        _exportCtx =
+            _exportCanvas.getContext('2d', { alpha: true, desynchronized: true }) ||
+            _exportCanvas.getContext('2d', { alpha: true }) ||
+            _exportCanvas.getContext('2d');
+    }
+    if (_exportCanvas.width !== dims.width || _exportCanvas.height !== dims.height) {
+        _exportCanvas.width = dims.width;
+        _exportCanvas.height = dims.height;
+    }
+    return { canvas: _exportCanvas, ctx: _exportCtx };
+}
+
+function updateCanvas(options = {}) {
+    // saveState on every paint is fine for editing, but multi-language export
+    // can call this 100+ times with multi‑MB image state — that freezes/crashes the app.
+    if (!options.skipSave && !_suppressStateSave) {
+        saveState(); // Persist state on every update
+    }
     const dims = getCanvasDimensions();
     canvas.width = dims.width;
     canvas.height = dims.height;
 
-    // Scale for preview
-    const maxPreviewWidth = 400;
-    const maxPreviewHeight = 700;
-    const scale = Math.min(maxPreviewWidth / dims.width, maxPreviewHeight / dims.height);
-    canvas.style.width = (dims.width * scale) + 'px';
-    canvas.style.height = (dims.height * scale) + 'px';
+    // Scale for preview (skip during export — layout thrashing for no benefit)
+    if (!options.skipStyle) {
+        const maxPreviewWidth = 400;
+        const maxPreviewHeight = 700;
+        const scale = Math.min(maxPreviewWidth / dims.width, maxPreviewHeight / dims.height);
+        canvas.style.width = (dims.width * scale) + 'px';
+        canvas.style.height = (dims.height * scale) + 'px';
+    }
 
     // Draw background
     drawBackground();
@@ -6862,8 +6941,10 @@ function updateCanvas() {
     // Elements above text
     drawElements(ctx, dims, 'above-text');
 
-    // Update side previews
-    updateSidePreviews();
+    // Side previews re-render 1–4 full frames — skip during export
+    if (!options.skipSidePreviews && !_suppressSidePreviews) {
+        updateSidePreviews();
+    }
 }
 
 function updateSidePreviews() {
@@ -7230,14 +7311,13 @@ function drawScreenshotToContext(context, dims, img, settings) {
 
     context.translate(-centerX, -centerY);
 
-    // Scale corner radius with image size
-    const radius = (settings.cornerRadius || 0) * (imgWidth / 400);
+    // Scale corner radius with image size — same formula as on-screen drawScreenshot()
+    const radius = scaledCornerRadius(settings.cornerRadius, imgWidth, imgHeight);
 
     // Draw shadow first (needs a filled shape, not clipped)
     if (settings.shadow && settings.shadow.enabled) {
         const shadowOpacity = settings.shadow.opacity / 100;
-        const shadowColor = settings.shadow.color + Math.round(shadowOpacity * 255).toString(16).padStart(2, '0');
-        context.shadowColor = shadowColor;
+        context.shadowColor = hexToRgba(settings.shadow.color, shadowOpacity);
         context.shadowBlur = settings.shadow.blur;
         context.shadowOffsetX = settings.shadow.x;
         context.shadowOffsetY = settings.shadow.y;
@@ -7245,7 +7325,7 @@ function drawScreenshotToContext(context, dims, img, settings) {
         // Draw filled rounded rect for shadow
         context.fillStyle = '#000';
         context.beginPath();
-        context.roundRect(x, y, imgWidth, imgHeight, radius);
+        roundRect(context, x, y, imgWidth, imgHeight, radius);
         context.fill();
 
         // Reset shadow before drawing image
@@ -7255,9 +7335,9 @@ function drawScreenshotToContext(context, dims, img, settings) {
         context.shadowOffsetY = 0;
     }
 
-    // Clip and draw image
+    // Clip and draw image — must use same path as preview (custom roundRect, not native)
     context.beginPath();
-    context.roundRect(x, y, imgWidth, imgHeight, radius);
+    roundRect(context, x, y, imgWidth, imgHeight, radius);
     context.clip();
     context.drawImage(img, x, y, imgWidth, imgHeight);
 
@@ -7283,13 +7363,13 @@ function drawDeviceFrameToContext(context, x, y, width, height, settings) {
     const frameColor = settings.frame.color;
     const frameWidth = settings.frame.width * (width / 400);
     const frameOpacity = settings.frame.opacity / 100;
-    const radius = (settings.cornerRadius || 0) * (width / 400) + frameWidth;
+    const radius = scaledCornerRadius(settings.cornerRadius, width, height) + frameWidth;
 
     context.globalAlpha = frameOpacity;
     context.strokeStyle = frameColor;
     context.lineWidth = frameWidth;
     context.beginPath();
-    context.roundRect(x - frameWidth / 2, y - frameWidth / 2, width + frameWidth, height + frameWidth, radius);
+    roundRect(context, x - frameWidth / 2, y - frameWidth / 2, width + frameWidth, height + frameWidth, radius);
     context.stroke();
     context.globalAlpha = 1;
 }
@@ -7822,10 +7902,10 @@ function drawScreenshot() {
     ctx.translate(-centerX, -centerY);
 
     // Draw rounded rectangle with screenshot
-    const radius = settings.cornerRadius * (imgWidth / 400); // Scale radius with image
+    const radius = scaledCornerRadius(settings.cornerRadius, imgWidth, imgHeight);
 
     // Draw shadow first (needs a filled shape, not clipped)
-    if (settings.shadow.enabled) {
+    if (settings.shadow && settings.shadow.enabled) {
         const shadowColor = hexToRgba(settings.shadow.color, settings.shadow.opacity / 100);
         ctx.shadowColor = shadowColor;
         ctx.shadowBlur = settings.shadow.blur;
@@ -7854,7 +7934,7 @@ function drawScreenshot() {
     ctx.restore();
 
     // Draw device frame if enabled (needs separate transform context)
-    if (settings.frame.enabled) {
+    if (settings.frame && settings.frame.enabled) {
         ctx.save();
         ctx.translate(centerX, centerY);
         if (settings.rotation !== 0) {
@@ -7874,7 +7954,7 @@ function drawDeviceFrame(x, y, width, height) {
     const frameColor = settings.frame.color;
     const frameWidth = settings.frame.width * (width / 400); // Scale with image
     const frameOpacity = settings.frame.opacity / 100;
-    const radius = settings.cornerRadius * (width / 400) + frameWidth;
+    const radius = scaledCornerRadius(settings.cornerRadius, width, height) + frameWidth;
 
     ctx.globalAlpha = frameOpacity;
     ctx.strokeStyle = frameColor;
@@ -8035,16 +8115,39 @@ function drawNoise() {
     ctx.putImageData(imageData, 0, 0);
 }
 
+/**
+ * Map UI corner-radius (Device Type slider, design units) → canvas pixels.
+ * Must stay identical for on-screen preview and export capture.
+ * Reference width 400 matches the historical preview scale baseline.
+ */
+function scaledCornerRadius(cornerRadius, imgWidth, imgHeight) {
+    const r = (Number(cornerRadius) || 0) * (imgWidth / 400);
+    // Clamp so path never exceeds half the shorter side
+    const maxR = Math.min(imgWidth, imgHeight) / 2;
+    return Math.max(0, Math.min(r, maxR));
+}
+
+/**
+ * Rounded rect path used for device screenshot clip + frame.
+ * Shared by preview (drawScreenshot) and export (drawScreenshotToContext).
+ * Do not use native context.roundRect here — curve shape differs from this path
+ * and caused preview vs export corner mismatch.
+ */
 function roundRect(ctx, x, y, width, height, radius) {
-    ctx.moveTo(x + radius, y);
-    ctx.lineTo(x + width - radius, y);
-    ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
-    ctx.lineTo(x + width, y + height - radius);
-    ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
-    ctx.lineTo(x + radius, y + height);
-    ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
-    ctx.lineTo(x, y + radius);
-    ctx.quadraticCurveTo(x, y, x + radius, y);
+    const r = Math.max(0, Math.min(radius || 0, width / 2, height / 2));
+    if (r <= 0) {
+        ctx.rect(x, y, width, height);
+        return;
+    }
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + width - r, y);
+    ctx.quadraticCurveTo(x + width, y, x + width, y + r);
+    ctx.lineTo(x + width, y + height - r);
+    ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+    ctx.lineTo(x + r, y + height);
+    ctx.quadraticCurveTo(x, y + height, x, y + height - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
     ctx.closePath();
 }
 
@@ -8095,13 +8198,44 @@ async function exportCurrent() {
         return;
     }
 
-    // Ensure canvas is up-to-date (especially important for 3D mode)
-    updateCanvas();
+    try {
+        _suppressStateSave = true;
+        _suppressSidePreviews = true;
+        const lang = state.currentLanguage;
+        const idx = state.selectedIndex;
+        // Keep text langs on current shot consistent with export language
+        const shot = state.screenshots[idx];
+        if (shot?.text) {
+            shot.text.currentHeadlineLang = lang;
+            shot.text.currentSubheadlineLang = lang;
+        }
+        const blob = await captureExportPng(idx, lang);
+        const name = `screenshot-${idx + 1}.png`;
 
-    const link = document.createElement('a');
-    link.download = `screenshot-${state.selectedIndex + 1}.png`;
-    link.href = canvas.toDataURL('image/png');
-    link.click();
+        // Prefer save picker when available
+        if (window.__TAURI__?.dialog?.save) {
+            const path = await window.__TAURI__.dialog.save({
+                defaultPath: name,
+                filters: [{ name: 'PNG', extensions: ['png'] }]
+            });
+            if (!path) return;
+            const bytes = new Uint8Array(await blob.arrayBuffer());
+            await window.__TAURI__.fs.writeFile(path, bytes);
+            return;
+        }
+
+        const link = document.createElement('a');
+        link.download = name;
+        link.href = URL.createObjectURL(blob);
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+    } catch (err) {
+        console.error('Export current failed:', err);
+        await showAppAlert('Export failed: ' + (err.message || err), 'error');
+    } finally {
+        _suppressStateSave = false;
+        _suppressSidePreviews = false;
+    }
 }
 
 async function exportAll() {
@@ -8138,7 +8272,7 @@ function showExportProgress(status, detail, percent) {
     if (modal) modal.classList.add('visible');
     if (statusEl) statusEl.textContent = status;
     if (detailEl) detailEl.textContent = detail || '';
-    if (fillEl) fillEl.style.width = `${percent}%`;
+    if (fillEl) fillEl.style.width = `${Math.max(0, Math.min(100, percent))}%`;
 }
 
 // Hide export progress modal
@@ -8147,143 +8281,281 @@ function hideExportProgress() {
     if (modal) modal.classList.remove('visible');
 }
 
-// Export all screenshots for a specific language
-async function exportAllForLanguage(lang) {
+/** Yield so the UI can paint progress and avoid main-thread freezes. */
+function yieldToUI(ms = 0) {
+    return new Promise((resolve) => {
+        requestAnimationFrame(() => {
+            if (ms > 0) setTimeout(resolve, ms);
+            else resolve();
+        });
+    });
+}
+
+/** canvas.toBlob — far less memory than toDataURL base64. */
+function canvasToPngBlob(sourceCanvas) {
+    return new Promise((resolve, reject) => {
+        if (!sourceCanvas || typeof sourceCanvas.toBlob !== 'function') {
+            reject(new Error('Canvas toBlob not available'));
+            return;
+        }
+        sourceCanvas.toBlob((blob) => {
+            if (blob) resolve(blob);
+            else reject(new Error('Failed to encode PNG'));
+        }, 'image/png');
+    });
+}
+
+/**
+ * Capture one screenshot index at full export resolution.
+ * Uses a dedicated offscreen canvas + renderScreenshotToCanvas — does NOT:
+ * - repaint on-screen main canvas / CSS layout
+ * - re-render left/right side previews (was 2–4× cost per image)
+ * - double-paint for 2D (only 3D gets a short settle + second pass)
+ *
+ * Assumes state.currentLanguage and per-shot text langs already set for `lang`.
+ */
+async function captureExportPng(index, lang) {
+    const shot = state.screenshots[index];
+    if (!shot) throw new Error(`No screenshot at index ${index}`);
+
+    const dims = getCanvasDimensions();
+    const { canvas: ec, ctx: ectx } = getExportCanvas(dims);
+    const use3D = !!(shot.screenshot && shot.screenshot.use3D);
+
+    // getScreenshotImage / some 3D helpers read selectedIndex + currentLanguage
+    const prevIndex = state.selectedIndex;
+    const prevLang = state.currentLanguage;
+    state.selectedIndex = index;
+    state.currentLanguage = lang;
+
+    try {
+        if (use3D) {
+            // Texture + model need a frame to settle
+            renderScreenshotToCanvas(index, ec, ectx, dims, 1);
+            await yieldToUI(40);
+            renderScreenshotToCanvas(index, ec, ectx, dims, 1);
+        } else {
+            // Single full-quality 2D pass
+            renderScreenshotToCanvas(index, ec, ectx, dims, 1);
+        }
+        return await canvasToPngBlob(ec);
+    } finally {
+        state.selectedIndex = prevIndex;
+        state.currentLanguage = prevLang;
+    }
+}
+
+/**
+ * Pick where to write export output.
+ * - Tauri: native folder dialog + write files (no giant ZIP in RAM)
+ * - Browser with File System Access API: directory picker
+ * - Fallback: ZIP download (still uses Blob, not base64)
+ */
+async function pickExportDestination() {
+    // Tauri native folder picker
+    if (window.__TAURI__?.dialog?.open) {
+        try {
+            const selected = await window.__TAURI__.dialog.open({
+                directory: true,
+                multiple: false,
+                title: 'Choose export folder'
+            });
+            if (!selected) return null; // cancelled
+            const path = Array.isArray(selected) ? selected[0] : selected;
+            return { type: 'tauri', path: String(path) };
+        } catch (err) {
+            console.warn('Tauri folder picker failed, falling back:', err);
+        }
+    }
+
+    // Chromium File System Access API
+    if (typeof window.showDirectoryPicker === 'function') {
+        try {
+            const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+            return { type: 'fs-access', handle };
+        } catch (err) {
+            if (err && err.name === 'AbortError') return null;
+            console.warn('Directory picker failed, falling back to ZIP:', err);
+        }
+    }
+
+    return { type: 'zip', zip: new JSZip() };
+}
+
+async function writeExportPng(dest, relativePath, blob) {
+    const rel = relativePath.replace(/\\/g, '/');
+
+    if (dest.type === 'tauri') {
+        if (!dest._mkdirCache) dest._mkdirCache = new Set();
+        const full = `${dest.path.replace(/\\/g, '/')}/${rel}`;
+        const dir = full.slice(0, full.lastIndexOf('/'));
+        if (dir && !dest._mkdirCache.has(dir)) {
+            try {
+                await window.__TAURI__.fs.mkdir(dir, { recursive: true });
+            } catch (_) {
+                // parent may already exist
+            }
+            dest._mkdirCache.add(dir);
+        }
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        await window.__TAURI__.fs.writeFile(full, bytes);
+        return;
+    }
+
+    if (dest.type === 'fs-access') {
+        if (!dest._dirCache) dest._dirCache = new Map(); // path -> DirectoryHandle
+        const parts = rel.split('/').filter(Boolean);
+        let dir = dest.handle;
+        let pathKey = '';
+        for (let i = 0; i < parts.length - 1; i++) {
+            pathKey = pathKey ? `${pathKey}/${parts[i]}` : parts[i];
+            if (dest._dirCache.has(pathKey)) {
+                dir = dest._dirCache.get(pathKey);
+            } else {
+                dir = await dir.getDirectoryHandle(parts[i], { create: true });
+                dest._dirCache.set(pathKey, dir);
+            }
+        }
+        const fileHandle = await dir.getFileHandle(parts[parts.length - 1], { create: true });
+        const writable = await fileHandle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        return;
+    }
+
+    // ZIP fallback — store Blob (binary), not base64 strings
+    dest.zip.file(rel, blob);
+}
+
+async function finishExportDestination(dest, zipFileName) {
+    if (dest.type === 'zip') {
+        showExportProgress('Generating ZIP...', 'This may take a moment', 95);
+        await yieldToUI();
+        // STORE = no re-compress (PNGs are already compressed) — much faster/cheaper
+        const content = await dest.zip.generateAsync({
+            type: 'blob',
+            compression: 'STORE',
+            streamFiles: true
+        });
+        showExportProgress('Complete!', 'Starting download…', 100);
+        await yieldToUI(300);
+        const link = document.createElement('a');
+        link.download = zipFileName;
+        link.href = URL.createObjectURL(content);
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+        return;
+    }
+    showExportProgress('Complete!', 'Saved to selected folder', 100);
+    await yieldToUI(400);
+}
+
+/**
+ * Shared multi-screenshot export loop.
+ * @param {string[]} languages - project language codes to export
+ * @param {{ nestedByLang?: boolean }} options
+ */
+async function runBatchExport(languages, options = {}) {
+    const { nestedByLang = languages.length > 1 } = options;
     const originalIndex = state.selectedIndex;
     const originalLang = state.currentLanguage;
-    const zip = new JSZip();
-    const total = state.screenshots.length;
-
-    // Show progress
-    const langName = languageNames[lang] || lang.toUpperCase();
-    showExportProgress('Exporting...', `Preparing ${langName} screenshots`, 0);
-
-    // Save original text languages for each screenshot
-    const originalTextLangs = state.screenshots.map(s => ({
+    const originalTextLangs = state.screenshots.map((s) => ({
         headline: s.text.currentHeadlineLang,
         subheadline: s.text.currentSubheadlineLang
     }));
 
-    // Temporarily switch to the target language (images and text)
-    state.currentLanguage = lang;
-    state.screenshots.forEach(s => {
-        s.text.currentHeadlineLang = lang;
-        s.text.currentSubheadlineLang = lang;
-    });
-
-    for (let i = 0; i < state.screenshots.length; i++) {
-        state.selectedIndex = i;
-        updateCanvas();
-
-        // Update progress
-        const percent = Math.round(((i + 1) / total) * 90); // Reserve 10% for ZIP generation
-        showExportProgress('Exporting...', `Screenshot ${i + 1} of ${total}`, percent);
-
-        await new Promise(resolve => setTimeout(resolve, 100));
-
-        // Get canvas data as base64, strip the data URL prefix
-        const dataUrl = canvas.toDataURL('image/png');
-        const base64Data = dataUrl.replace(/^data:image\/png;base64,/, '');
-
-        zip.file(`screenshot-${i + 1}.png`, base64Data, { base64: true });
+    // Ask for folder first (before heavy work) so cancel is cheap
+    showExportProgress('Choose folder…', 'Select where to save exports', 0);
+    await yieldToUI();
+    const dest = await pickExportDestination();
+    if (!dest) {
+        hideExportProgress();
+        return;
     }
 
-    // Restore original settings
-    state.selectedIndex = originalIndex;
-    state.currentLanguage = originalLang;
-    state.screenshots.forEach((s, i) => {
-        s.text.currentHeadlineLang = originalTextLangs[i].headline;
-        s.text.currentSubheadlineLang = originalTextLangs[i].subheadline;
-    });
-    updateCanvas();
+    const totalScreenshots = state.screenshots.length;
+    const totalItems = languages.length * totalScreenshots;
+    let completedItems = 0;
 
-    // Generate ZIP
-    showExportProgress('Generating ZIP...', '', 95);
-    const content = await zip.generateAsync({ type: 'blob' });
+    _suppressStateSave = true;
+    _suppressSidePreviews = true;
 
-    showExportProgress('Complete!', '', 100);
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    hideExportProgress();
+    try {
+        showExportProgress('Exporting…', 'Preparing', 1);
+        await yieldToUI();
 
-    const link = document.createElement('a');
-    link.download = `screenshots_${state.outputDevice}_${lang}.zip`;
-    link.href = URL.createObjectURL(content);
-    link.click();
-    URL.revokeObjectURL(link.href);
+        // Warm export canvas once (avoids resize on first frame)
+        getExportCanvas(getCanvasDimensions());
+
+        for (let langIdx = 0; langIdx < languages.length; langIdx++) {
+            const lang = languages[langIdx];
+            const langName = languageNames[lang] || lang.toUpperCase();
+
+            // Set language once per locale (not per image)
+            state.currentLanguage = lang;
+            state.screenshots.forEach((s) => {
+                s.text.currentHeadlineLang = lang;
+                s.text.currentSubheadlineLang = lang;
+            });
+
+            for (let i = 0; i < totalScreenshots; i++) {
+                completedItems++;
+                const percent = Math.round((completedItems / totalItems) * 92);
+                showExportProgress(
+                    'Exporting…',
+                    nestedByLang
+                        ? `${langName}: ${i + 1}/${totalScreenshots}`
+                        : `Screenshot ${i + 1}/${totalScreenshots}`,
+                    percent
+                );
+                // Paint progress, then encode (offscreen — main canvas stays put)
+                await yieldToUI();
+
+                const blob = await captureExportPng(i, lang);
+                const fileName = nestedByLang
+                    ? `${lang}/screenshot-${i + 1}.png`
+                    : `screenshot-${i + 1}.png`;
+                await writeExportPng(dest, fileName, blob);
+            }
+        }
+
+        const zipName = nestedByLang
+            ? `screenshots_${state.outputDevice}_all-languages.zip`
+            : `screenshots_${state.outputDevice}_${languages[0]}.zip`;
+        await finishExportDestination(dest, zipName);
+
+        if (dest.type === 'tauri' || dest.type === 'fs-access') {
+            const where = dest.type === 'tauri' ? dest.path : 'selected folder';
+            await showAppAlert(`Exported ${completedItems} image(s) to:\n${where}`, 'success');
+        }
+    } catch (err) {
+        console.error('Batch export failed:', err);
+        await showAppAlert('Export failed: ' + (err.message || String(err)), 'error');
+    } finally {
+        // Always restore UI language / selection
+        state.selectedIndex = originalIndex;
+        state.currentLanguage = originalLang;
+        state.screenshots.forEach((s, i) => {
+            s.text.currentHeadlineLang = originalTextLangs[i].headline;
+            s.text.currentSubheadlineLang = originalTextLangs[i].subheadline;
+        });
+        _suppressStateSave = false;
+        _suppressSidePreviews = false;
+        try {
+            updateCanvas();
+        } catch (_) { /* ignore restore paint errors */ }
+        hideExportProgress();
+    }
+}
+
+// Export all screenshots for a specific language
+async function exportAllForLanguage(lang) {
+    await runBatchExport([lang], { nestedByLang: false });
 }
 
 // Export all screenshots for all languages (separate folders)
 async function exportAllLanguages() {
-    const originalIndex = state.selectedIndex;
-    const originalLang = state.currentLanguage;
-    const zip = new JSZip();
-
-    const totalLangs = state.projectLanguages.length;
-    const totalScreenshots = state.screenshots.length;
-    const totalItems = totalLangs * totalScreenshots;
-    let completedItems = 0;
-
-    // Show progress
-    showExportProgress('Exporting...', 'Preparing all languages', 0);
-
-    // Save original text languages for each screenshot
-    const originalTextLangs = state.screenshots.map(s => ({
-        headline: s.text.currentHeadlineLang,
-        subheadline: s.text.currentSubheadlineLang
-    }));
-
-    for (let langIdx = 0; langIdx < state.projectLanguages.length; langIdx++) {
-        const lang = state.projectLanguages[langIdx];
-        const langName = languageNames[lang] || lang.toUpperCase();
-
-        // Temporarily switch to this language (images and text)
-        state.currentLanguage = lang;
-        state.screenshots.forEach(s => {
-            s.text.currentHeadlineLang = lang;
-            s.text.currentSubheadlineLang = lang;
-        });
-
-        for (let i = 0; i < state.screenshots.length; i++) {
-            state.selectedIndex = i;
-            updateCanvas();
-
-            completedItems++;
-            const percent = Math.round((completedItems / totalItems) * 90); // Reserve 10% for ZIP
-            showExportProgress('Exporting...', `${langName}: Screenshot ${i + 1} of ${totalScreenshots}`, percent);
-
-            await new Promise(resolve => setTimeout(resolve, 100));
-
-            // Get canvas data as base64, strip the data URL prefix
-            const dataUrl = canvas.toDataURL('image/png');
-            const base64Data = dataUrl.replace(/^data:image\/png;base64,/, '');
-
-            // Use language code as folder name
-            zip.file(`${lang}/screenshot-${i + 1}.png`, base64Data, { base64: true });
-        }
-    }
-
-    // Restore original settings
-    state.selectedIndex = originalIndex;
-    state.currentLanguage = originalLang;
-    state.screenshots.forEach((s, i) => {
-        s.text.currentHeadlineLang = originalTextLangs[i].headline;
-        s.text.currentSubheadlineLang = originalTextLangs[i].subheadline;
-    });
-    updateCanvas();
-
-    // Generate ZIP
-    showExportProgress('Generating ZIP...', '', 95);
-    const content = await zip.generateAsync({ type: 'blob' });
-
-    showExportProgress('Complete!', '', 100);
-    await new Promise(resolve => setTimeout(resolve, 1500));
-    hideExportProgress();
-
-    const link = document.createElement('a');
-    link.download = `screenshots_${state.outputDevice}_all-languages.zip`;
-    link.href = URL.createObjectURL(content);
-    link.click();
-    URL.revokeObjectURL(link.href);
+    await runBatchExport(state.projectLanguages.slice(), { nestedByLang: true });
 }
 
 // ===== Emoji Picker (inline dropdown) =====

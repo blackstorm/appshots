@@ -1843,15 +1843,15 @@
                 </button>
             </div>
             <p class="modal-message">
-                Automate multi-language screenshots and titles. Pick folders that match your repo layout, review the plan, then apply.
+                Uses the <strong>N languages selected in this project</strong>. Auto-match folder language dirs and YAML locale files to those languages only — nothing is added outside the project language list.
             </p>
 
             <div class="batch-import-actions">
                 <div class="batch-import-card">
                     <h4>1. Screenshots folder</h4>
                     <p class="batch-import-desc">
-                        Structure: <code>en/screenshot-1.png</code> or <code>6.9/zh/screenshot-1.png</code>.
-                        Also accepts page ids: <code>home-timeline.png</code>.
+                        One dir per project language, e.g. <code>en/home.png</code>, <code>zh-CN/home.png</code>.
+                        Same filename across langs → same screenshot; no fixed page list.
                     </p>
                     <label class="modal-btn modal-btn-primary batch-file-label">
                         Choose folder
@@ -1861,7 +1861,8 @@
                 <div class="batch-import-card">
                     <h4>2. Copy / titles (YAML)</h4>
                     <p class="batch-import-desc">
-                        Select <code>tooling/screenshots/copy/</code> (folder) or multi-select <code>zh-CN.yml</code>, <code>en.yml</code>, …
+                        Same idea: pick the copy folder (e.g. <code>artifacts/appstore/copys/</code>).
+                        Files like <code>en.yml</code>, <code>zh-CN.yml</code> are matched to the project’s N languages.
                     </p>
                     <label class="modal-btn modal-btn-primary batch-file-label">
                         Choose YAML folder / files
@@ -1871,7 +1872,7 @@
             </div>
 
             <div class="batch-import-log" id="batch-import-log">
-                <p class="batch-import-hint">Choose a screenshots folder and/or copy YAML files, review the plan, then apply.</p>
+                <p class="batch-import-hint">Open Batch Import to see project languages, then choose folders to auto-match.</p>
             </div>
 
             <div class="modal-buttons">
@@ -2023,6 +2024,7 @@
     <script src="lucide-icons.js"></script>
     <script src="three-renderer.js"></script>
     <script src="app.js"></script>
-    <script src="batch-import.js"></script>
+    <!-- cache-bust: ensure batch-import locale matching fixes load -->
+    <script src="batch-import.js?v=20260719-equiv-v4"></script>
 </body>
 </html>

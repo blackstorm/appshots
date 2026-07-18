@@ -15,8 +15,11 @@ A free, open-source tool for creating beautiful App Store screenshots with custo
 
 ### Output & Export
 - **Multiple Output Sizes**: iPhone 6.9", 6.7", 6.5", 5.5" and iPad 12.9", 11" App Store requirements, plus custom sizes
-- **Batch Export**: Export all screenshots at once as a ZIP file
+- **Choose export folder**: Before batch export, pick a destination directory (native folder dialog in the desktop app; File System Access API in supported browsers). Falls back to a ZIP download when a folder cannot be chosen
+- **Batch Export**: Export one language or **all project languages** (one subfolder per language, e.g. `en/screenshot-1.png`)
+- **Export performance**: Full-resolution capture uses a dedicated offscreen canvas — skips side-preview re-renders, skips IndexedDB writes during the run, encodes with `toBlob` (not giant base64 strings), and writes files one-by-one when a folder is selected
 - **Per-Screenshot Settings**: Each screenshot can have its own background, device settings, and text
+- **Preview = export geometry**: Device **corner radius** (and the same rounded clip path) is shared between the editor and export so PNG output matches what you see on screen
 
 ### Backgrounds
 - **Gradient Backgrounds**: Multi-stop gradients with draggable color stops and angle control
@@ -41,25 +44,90 @@ A free, open-source tool for creating beautiful App Store screenshots with custo
 
 ### Multi-Language Support
 - **Multiple Languages**: Add translations for any language
+- **Language labels with codes**: Project language list and “Add language” menu show **Name (code)** (e.g. `German (de)`) so short vs regional codes stay clear
 - **Language Flags**: Visual language switcher with flag icons
 - **AI-Powered Translation**: Auto-translate using Claude, OpenAI, or Google AI
 - **Per-Screenshot Languages**: Different text per screenshot if needed
 - **Localized Screenshots**: Upload language-specific screenshot images with auto-detection from filename
 - **Smart Duplicate Detection**: Dialog to replace, create new, or skip when uploading matching screenshots
 - **Multi-Language Export**: Export current language only or all languages in separate folders
-- **Batch Import (automation)**: Sidebar **Batch Import** — replace screenshots from a multi-language folder (`en/screenshot-1.png`, or `6.9/zh/...`) and apply title/subtitle from YAML copy files (`tooling/screenshots/copy/*.yml`). Previews a plan before Apply.
+- **Batch Import (automation)**: Sidebar **Batch Import** for bulk replace of screenshots and titles
+  - Matches only the **N languages already selected** in the project (folder locale dirs / YAML locale files such as `en/`, `zh-CN/`, `ru-RU.yml` ↔ project `en` / `zh` / `ru`)
+  - Screenshots align by **filename** across languages (`en/home.png` + `de/home.png` → one slot); no product-specific page list
+  - Title YAML page keys match screenshot **names** the same way
+  - Equivalent codes fan out when both are in the project (e.g. `ru` ≈ `ru-RU`, `pt` ≈ `pt-BR`) so one source file fills every matching language
+  - Plan panel shows matched / missing / ignored locales before Apply
 
 ### Project Management
 - **Multiple Projects**: Create, rename, and delete projects
-- **Auto-Save**: All changes saved automatically to browser storage
+- **Auto-Save**: All changes saved automatically to **IndexedDB** in the browser / desktop WebView (not to your export folder)
+- **Project export/import**: Backup and restore full project dumps as JSON
 - **Screenshot Count**: See screenshot counts in project selector
 
 ### User Interface
-- **Dark Theme**: Easy on the eyes for extended editing sessions
+- **Dark / light themes**: Comfortable editing in either mode
 - **Side Preview Carousel**: See adjacent screenshots while editing
 - **Drag & Drop**: Reorder screenshots by dragging
 - **Collapsible Sections**: Clean UI with expandable settings panels
 - **Tab Persistence**: Remembers your active tab between sessions
+- **Readable batch-import plan**: Log text uses theme primary/secondary colors so status stays legible on dark surfaces
+
+## Batch Import
+
+Use **Batch Import** in the sidebar when you already have a multi-locale screenshot tree and optional title YAML.
+
+**Screenshots folder layout** (language directory → image files):
+
+```text
+my-shots/
+  en/
+    home.png
+    stats.png
+  de/
+    home.png
+    stats.png
+  zh-CN/
+    home.png
+    stats.png
+```
+
+- Same **filename** → same screenshot slot across languages  
+- Locale folder names are matched to project languages with common aliases (`zh-CN` → `zh`, `de-DE` → `de`, `pt-BR` → `pt`, `nb-NO` → `no`, …)  
+- Optional size folders in the path (e.g. `6.9/`) are ignored for matching  
+
+**Titles (YAML)** — one file per locale, or a multi-locale map:
+
+```yaml
+locale: en
+brand: "My App"
+pages:
+  home:
+    title: "Welcome"
+    subtitle: "Start in seconds"
+  stats:
+    title: "Trends"
+    subtitle: "See what matters"
+```
+
+Page keys should match screenshot names (`home` ↔ `home.png`). Select the YAML folder (or multi-select locale files), review the plan, then **Apply**.
+
+## Export notes
+
+1. Click **Export all** (or export current).  
+2. If the project has multiple languages, choose **current language** or **all languages**.  
+3. When prompted, choose an **export folder** (recommended). Images are written as you go (`screenshot-1.png`, or `en/screenshot-1.png`, …).  
+4. If a folder picker is unavailable, a ZIP is offered instead (PNG blobs, no recompression).  
+
+**Desktop (Tauri)**: needs filesystem write permission for the path you select (bundled capabilities include write/mkdir for user-chosen paths).
+
+**Where auto-save lives** (not export):
+
+| Environment | Typical location |
+|-------------|------------------|
+| Desktop app (Tauri / WebKit) | App WebView data under the OS WebKit/WebsiteData area for the app id (IndexedDB database name: `AppStoreScreenshotGenerator`) |
+| Browser | That browser’s origin storage for the page URL (IndexedDB + some `localStorage` for theme / API keys) |
+
+Clearing site/app WebView data removes auto-saved projects. JSON project backup is separate (download/import).
 
 ## Getting Started
 
@@ -147,13 +215,13 @@ docker compose -f docker-compose.build.yml up -d
 
 ## Usage
 
-1. **Upload Screenshots**: Drag and drop your app screenshots or click to browse
+1. **Upload Screenshots**: Drag and drop your app screenshots or click to browse (or use **Batch Import** for multi-locale folders)
 2. **Choose Output Size**: Select the target device size from the sidebar
 3. **Customize Background**: Choose gradient, solid color, or image background
-4. **Position Screenshot**: Use presets or manually adjust scale, position, and rotation
+4. **Position Screenshot**: Use presets or manually adjust scale, position, corner radius, and rotation
 5. **Switch to 3D** (optional): Enable 3D mode for interactive iPhone mockup
-6. **Add Text**: Enter your headline and optional subheadline
-7. **Export**: Download the current screenshot or export all at once as ZIP
+6. **Add Text**: Enter your headline and optional subheadline; add project languages as needed
+7. **Export**: Export the current image or all screenshots — pick a folder when prompted (or accept ZIP fallback)
 
 ## AI Translation
 
@@ -170,10 +238,11 @@ Your API key is stored locally in your browser and only sent to the respective A
 ## Tech Stack
 
 - Vanilla JavaScript (no frameworks)
-- HTML5 Canvas for 2D rendering
+- HTML5 Canvas for 2D rendering (shared clip path for preview and export)
 - Three.js for 3D device mockups
-- IndexedDB for local storage
-- JSZip for batch export
+- IndexedDB for project persistence (auto-save)
+- JSZip for ZIP fallback export
+- Optional Tauri desktop shell (native folder dialogs + filesystem write)
 - Google Fonts API for font picker
 - Claude/OpenAI/Google APIs for translations
 - Docker + nginx for containerized deployment
