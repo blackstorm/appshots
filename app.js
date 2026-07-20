@@ -8,6 +8,8 @@ const state = {
     projectLanguages: ['en'], // Languages available in this project
     customWidth: 1290,
     customHeight: 2796,
+    // App Store Connect rejects PNG with alpha — default to opaque RGB PNG.
+    exportPngOpaque: true,
     // Default settings applied to new screenshots
     defaults: {
         background: {
@@ -1535,6 +1537,7 @@ function saveState() {
         outputDevice: state.outputDevice,
         customWidth: state.customWidth,
         customHeight: state.customHeight,
+        exportPngOpaque: state.exportPngOpaque,
         currentLanguage: state.currentLanguage,
         projectLanguages: state.projectLanguages,
         defaults: state.defaults
@@ -1790,6 +1793,7 @@ function loadState() {
                     state.outputDevice = parsed.outputDevice || 'iphone-6.9';
                     state.customWidth = parsed.customWidth || 1320;
                     state.customHeight = parsed.customHeight || 2868;
+                    state.exportPngOpaque = parsed.exportPngOpaque ?? true;
 
                     // Load global language settings
                     state.currentLanguage = parsed.currentLanguage || 'en';
@@ -1852,6 +1856,7 @@ function resetStateToDefaults() {
     state.outputDevice = 'iphone-6.9';
     state.customWidth = 1320;
     state.customHeight = 2868;
+    state.exportPngOpaque = true;
     state.currentLanguage = 'en';
     state.projectLanguages = ['en'];
     state.defaults = {
@@ -2149,6 +2154,11 @@ function syncUIWithState() {
         } else {
             document.getElementById('output-size-dims').textContent = selectedOption.querySelector('.device-option-size').textContent;
         }
+    }
+
+    const exportFormatSelect = document.getElementById('export-png-format');
+    if (exportFormatSelect) {
+        syncExportPngFormatSelect();
     }
 
     // Show/hide custom inputs
@@ -4117,6 +4127,14 @@ function setupEventListeners() {
         document.getElementById('output-size-dims').textContent = `${state.customWidth} × ${state.customHeight}`;
         updateCanvas();
     });
+
+    const exportFormatSelect = document.getElementById('export-png-format');
+    if (exportFormatSelect) {
+        exportFormatSelect.addEventListener('change', () => {
+            state.exportPngOpaque = exportFormatSelect.value !== 'alpha';
+            saveState();
+        });
+    }
 
     // Tabs
     document.querySelectorAll('.tab').forEach(tab => {
@@ -8291,14 +8309,39 @@ function yieldToUI(ms = 0) {
     });
 }
 
+/** Sync export format dropdown with state (App Store default: opaque PNG). */
+function syncExportPngFormatSelect() {
+    const select = document.getElementById('export-png-format');
+    if (!select) return;
+    select.value = state.exportPngOpaque ? 'opaque' : 'alpha';
+}
+
+/** Opaque 2D canvas for ASC-safe PNG export (no alpha channel). */
+function opaqueExportCanvas(sourceCanvas) {
+    const flat = document.createElement('canvas');
+    flat.width = sourceCanvas.width;
+    flat.height = sourceCanvas.height;
+    const ctx =
+        flat.getContext('2d', { alpha: false, desynchronized: true }) ||
+        flat.getContext('2d', { alpha: false }) ||
+        flat.getContext('2d');
+    if (!ctx) throw new Error('Failed to create opaque export canvas');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, flat.width, flat.height);
+    ctx.drawImage(sourceCanvas, 0, 0);
+    return flat;
+}
+
 /** canvas.toBlob — far less memory than toDataURL base64. */
-function canvasToPngBlob(sourceCanvas) {
+function canvasToPngBlob(sourceCanvas, { opaque = state.exportPngOpaque } = {}) {
     return new Promise((resolve, reject) => {
         if (!sourceCanvas || typeof sourceCanvas.toBlob !== 'function') {
             reject(new Error('Canvas toBlob not available'));
             return;
         }
-        sourceCanvas.toBlob((blob) => {
+
+        const encodeCanvas = opaque ? opaqueExportCanvas(sourceCanvas) : sourceCanvas;
+        encodeCanvas.toBlob((blob) => {
             if (blob) resolve(blob);
             else reject(new Error('Failed to encode PNG'));
         }, 'image/png');

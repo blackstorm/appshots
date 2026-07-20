@@ -1195,6 +1195,37 @@ input[type="range"]::-webkit-slider-thumb {
     width: 100%;
 }
 
+.export-format-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 2px;
+}
+
+.export-format-label {
+    font-size: 11px;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+}
+
+.export-format-select {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 8px;
+    font-size: 11px;
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.export-format-select:hover,
+.export-format-select:focus {
+    border-color: var(--accent);
+    outline: none;
+}
+
 /* Modal styles */
 .modal-overlay {
     position: fixed;
