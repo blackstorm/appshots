@@ -3,7 +3,11 @@
 // Device size folders (5.5 / 6.9 / …) are optional path noise only — never a match key.
 //
 // Matcher version (shown in plan UI so you can confirm the app loaded this file):
-const BATCH_IMPORT_MATCHER_VERSION = '2026-07-19-equiv-v4';
+const BATCH_IMPORT_MATCHER_VERSION = '2026-07-20-tauri-folder';
+
+function isTauriRuntime() {
+    return Boolean(window.__TAURI__?.dialog?.open && window.__TAURI__?.fs);
+}
 
 /**
  * Map folder / YAML locale tokens → comparable canonical form.
@@ -607,7 +611,6 @@ function parseScreenshotFolderFiles(fileList) {
         missing,
         ignoredFolderLangs,
         seenFolderLangs: [...seenFolderLangs],
-        matchDebug,
         matcherVersion: BATCH_IMPORT_MATCHER_VERSION,
         warnings
     };
@@ -884,7 +887,9 @@ function showBatchImportModal() {
     const langs = getProjectLanguages();
     const log = document.getElementById('batch-import-log');
     if (log) {
+        const runtime = isTauriRuntime() ? 'Tauri (native folder picker)' : 'Browser (webkitdirectory)';
         log.innerHTML =
+            `<p class="batch-import-hint">matcher <code>${escapeHtml(BATCH_IMPORT_MATCHER_VERSION)}</code> · ${escapeHtml(runtime)}</p>` +
             `<p class="batch-import-hint">Project languages (${langs.length}): ` +
             `<strong>${langs.map((l) => `${languageFlags?.[l] || ''} ${l}`).join(', ')}</strong>. ` +
             `Pick a folder — we match language dirs / YAML files to these only.</p>`;
@@ -918,8 +923,119 @@ function formatLangList(langs) {
     return langs.map((l) => `${languageFlags?.[l] || ''} ${l}`).join(', ');
 }
 
+/**
+ * Recursively list files under a directory (Tauri fs).
+ * relativePath includes the root folder name (same shape as webkitdirectory).
+ */
+async function tauriListFilesRecursive(rootPath, extensionRe) {
+    const fsApi = window.__TAURI__.fs;
+    const rootNorm = String(rootPath).replace(/\\/g, '/').replace(/\/+$/, '');
+    const rootName = rootNorm.split('/').filter(Boolean).pop() || 'root';
+    const out = [];
+
+    async function walk(absDir, relDir) {
+        let entries;
+        try {
+            entries = await fsApi.readDir(absDir);
+        } catch (err) {
+            throw new Error(`Cannot read directory ${absDir}: ${err?.message || err}`);
+        }
+        for (const entry of entries || []) {
+            const name = entry.name;
+            if (!name || name === '.' || name === '..') continue;
+            const abs = `${absDir.replace(/\\/g, '/')}/${name}`;
+            const rel = `${relDir}/${name}`;
+            if (entry.isDirectory) {
+                await walk(abs, rel);
+            } else if (entry.isFile !== false) {
+                if (extensionRe && !extensionRe.test(name)) continue;
+                out.push({ absolutePath: abs, relativePath: rel, name });
+            }
+        }
+    }
+
+    await walk(rootNorm, rootName);
+    return out;
+}
+
+/** Build browser File objects with relativePath for parseScreenshotFolderFiles. */
+async function tauriEntriesToFiles(entries) {
+    const fsApi = window.__TAURI__.fs;
+    const files = [];
+    for (const entry of entries) {
+        const bytes = await fsApi.readFile(entry.absolutePath);
+        const file = new File([bytes], entry.name);
+        Object.defineProperty(file, 'relativePath', { value: entry.relativePath, enumerable: true });
+        try {
+            Object.defineProperty(file, 'webkitRelativePath', {
+                value: entry.relativePath,
+                enumerable: true
+            });
+        } catch (_) {
+            // webkitRelativePath may be non-configurable on File
+        }
+        files.push(file);
+    }
+    return files;
+}
+
+async function pickBatchScreenshotsViaTauri() {
+    setBatchLog('<p class="batch-import-hint">Opening folder picker…</p>');
+    const selected = await window.__TAURI__.dialog.open({
+        directory: true,
+        multiple: false,
+        title: 'Choose screenshots folder'
+    });
+    if (!selected) {
+        setBatchLog('<p class="batch-import-hint">Folder selection cancelled.</p>');
+        return;
+    }
+    const root = String(Array.isArray(selected) ? selected[0] : selected);
+    setBatchLog(`<p class="batch-import-hint">Reading <code>${escapeHtml(root)}</code>…</p>`);
+    const entries = await tauriListFilesRecursive(root, IMAGE_EXT_RE);
+    if (!entries.length) {
+        setBatchLog('<p class="batch-warn">No image files found under the selected folder.</p>');
+        return;
+    }
+    const files = await tauriEntriesToFiles(entries);
+    await onBatchScreenshotsFolderSelected(files);
+}
+
+async function pickBatchCopyViaTauri() {
+    setBatchLog('<p class="batch-import-hint">Opening folder picker…</p>');
+    const selected = await window.__TAURI__.dialog.open({
+        directory: true,
+        multiple: false,
+        title: 'Choose copy / YAML folder'
+    });
+    if (!selected) {
+        setBatchLog('<p class="batch-import-hint">Folder selection cancelled.</p>');
+        return;
+    }
+    const root = String(Array.isArray(selected) ? selected[0] : selected);
+    setBatchLog(`<p class="batch-import-hint">Reading <code>${escapeHtml(root)}</code>…</p>`);
+    const entries = await tauriListFilesRecursive(root, YAML_EXT_RE);
+    if (!entries.length) {
+        setBatchLog(
+            '<p class="batch-warn">No YAML files found. Expected e.g. <code>en.yml</code>, <code>zh-CN.yml</code>.</p>'
+        );
+        return;
+    }
+    const files = await tauriEntriesToFiles(entries);
+    await onBatchCopyFilesSelected(files);
+}
+
 async function onBatchScreenshotsFolderSelected(fileList) {
-    const plan = parseScreenshotFolderFiles(fileList);
+    let plan;
+    try {
+        plan = parseScreenshotFolderFiles(fileList);
+    } catch (err) {
+        console.error('parseScreenshotFolderFiles failed', err);
+        setBatchLog(
+            `<p class="batch-warn">Failed to parse screenshots folder: ${escapeHtml(err?.message || String(err))}</p>`
+        );
+        return;
+    }
     window.__batchShotPlan = plan;
 
     let total = 0;
@@ -969,11 +1085,28 @@ async function onBatchCopyFilesSelected(fileList) {
     }
 
     const contents = [];
-    for (const f of ymlFiles) {
-        contents.push({ name: f.name, text: await readFileAsText(f) });
+    try {
+        for (const f of ymlFiles) {
+            contents.push({ name: f.name, text: await readFileAsText(f) });
+        }
+    } catch (err) {
+        console.error('read YAML failed', err);
+        setBatchLog(
+            `<p class="batch-warn">Failed to read YAML: ${escapeHtml(err?.message || String(err))}</p>`
+        );
+        return;
     }
 
-    const plan = parseCopyImportFiles(contents);
+    let plan;
+    try {
+        plan = parseCopyImportFiles(contents);
+    } catch (err) {
+        console.error('parseCopyImportFiles failed', err);
+        setBatchLog(
+            `<p class="batch-warn">Failed to parse YAML: ${escapeHtml(err?.message || String(err))}</p>`
+        );
+        return;
+    }
     window.__batchCopyPlan = plan;
 
     let html = `<p><strong>Copy / titles plan</strong> (match project languages → YAML files)</p>`;
@@ -1074,18 +1207,60 @@ function initBatchImportUI() {
     if (applyBtn) applyBtn.addEventListener('click', () => applyBatchImportPlans());
 
     const shotInput = document.getElementById('batch-screenshots-input');
+    const shotPick = document.getElementById('batch-screenshots-pick');
     if (shotInput) {
         shotInput.addEventListener('change', (e) => {
-            onBatchScreenshotsFolderSelected(e.target.files);
+            onBatchScreenshotsFolderSelected(e.target.files).catch((err) => {
+                console.error(err);
+                setBatchLog(
+                    `<p class="batch-warn">${escapeHtml(err?.message || String(err))}</p>`
+                );
+            });
             e.target.value = '';
+        });
+    }
+    if (shotPick) {
+        shotPick.addEventListener('click', (e) => {
+            e.preventDefault();
+            if (isTauriRuntime()) {
+                pickBatchScreenshotsViaTauri().catch((err) => {
+                    console.error(err);
+                    setBatchLog(
+                        `<p class="batch-warn">Tauri folder pick failed: ${escapeHtml(err?.message || String(err))}</p>`
+                    );
+                });
+                return;
+            }
+            shotInput?.click();
         });
     }
 
     const copyInput = document.getElementById('batch-copy-input');
+    const copyPick = document.getElementById('batch-copy-pick');
     if (copyInput) {
         copyInput.addEventListener('change', (e) => {
-            onBatchCopyFilesSelected(e.target.files);
+            onBatchCopyFilesSelected(e.target.files).catch((err) => {
+                console.error(err);
+                setBatchLog(
+                    `<p class="batch-warn">${escapeHtml(err?.message || String(err))}</p>`
+                );
+            });
             e.target.value = '';
+        });
+    }
+    if (copyPick) {
+        copyPick.addEventListener('click', (e) => {
+            e.preventDefault();
+            if (isTauriRuntime()) {
+                pickBatchCopyViaTauri().catch((err) => {
+                    console.error(err);
+                    setBatchLog(
+                        `<p class="batch-warn">Tauri folder pick failed: ${escapeHtml(err?.message || String(err))}</p>`
+                    );
+                });
+                return;
+            }
+            copyInput?.click();
         });
     }
 }

@@ -4,15 +4,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-App Store Screenshot Generator - a browser-based tool for creating App Store marketing screenshots. Built with vanilla JavaScript, HTML5 Canvas, Three.js, and CSS. No build process required.
+App Store Screenshot Generator - a tool for creating App Store marketing screenshots.
+Vanilla JS + HTML5 Canvas + Three.js, wrapped for desktop with **Tauri 2**, frontend via **Vite 8**.
 
 ## Agent Instructions
 
-**Development Server:**
-- The agent should automatically start the local development server when needed using `python3 -m http.server 8000` (or `npx serve .` as fallback)
-- The agent should run the server in the background and inform the user which URL to open (e.g., `http://localhost:8000`)
-- The agent should NOT ask the user to start the server manually
-- The agent should monitor server logs to detect and report any errors or problems to the user
+**Development:**
+- Prefer `npm run tauri:dev` (Vite on `:5173` + Tauri window). Do **not** use `python3 -m http.server`.
+- Browser-only: `npm run dev` → open `http://localhost:5173`
+- The agent should NOT ask the user to start the server manually when it can start `npm run tauri:dev` / `npm run dev` itself
 
 **Git & Commits:**
 - The agent should handle all git operations automatically (add, commit, push)
@@ -22,25 +22,34 @@ App Store Screenshot Generator - a browser-based tool for creating App Store mar
 
 ## Development
 
-To run locally, serve via a web server (required for IndexedDB persistence):
-
 ```bash
-python3 -m http.server 8000
+npm install
+npm run tauri:dev
 # or
-npx serve .
+npm run dev
 ```
 
-Open `http://localhost:8000` in browser. Opening `index.html` directly from filesystem will break persistence.
+Prefer `npm run tauri:dev` (Vite on `:5173` + Tauri window). Do **not** use `python3 -m http.server`.
+
+Production static build: `npm run build` → `dist/`.
+Desktop package: `npm run tauri:build`.
 
 ## Architecture
 
-**Main files:**
+**Layout:**
 
-- `index.html` - UI structure with modals for settings, about, project management, translations, and language selection
-- `styles.css` - Dark theme styling, responsive layout with CSS Grid (3-column: left sidebar, canvas, right sidebar)
-- `app.js` - All application logic (~4400 lines)
-- `three-renderer.js` - Three.js 3D rendering for iPhone mockups (~1000 lines)
-- `language-utils.js` - Language detection, localized image management, and translation dialogs (~500 lines)
+- `index.html` / `styles.css` — Vite entry (HTML + CSS)
+- `public/*.js` — classic global scripts (`app.js`, `batch-import.js`, …) copied as-is
+- `public/img`, `public/models` — static assets
+- `vite.config.js` — Vite 8 + Tauri fixed port `5173`
+- `src-tauri/` — Tauri 2 shell (dialog / fs / opener)
+
+**Main scripts (under `public/`):**
+
+- `app.js` - All application logic
+- `three-renderer.js` - Three.js 3D rendering for device mockups
+- `language-utils.js` - Language detection, localized images
+- `batch-import.js` - Multi-locale folder + YAML batch import (Tauri dialog when available)
 
 **Key patterns in app.js:**
 
@@ -108,6 +117,8 @@ Open `http://localhost:8000` in browser. Opening `index.html` directly from file
 
 ## External Dependencies
 
+- **Vite 8** - dev server + production `dist/`
+- **Tauri 2** - desktop shell (`pnpm tauri:dev` / `pnpm tauri:build`)
 - **Three.js** (r128) - 3D rendering for device mockups
 - **GLTFLoader** - loads iPhone 3D model
 - **JSZip** - creates ZIP files for batch export

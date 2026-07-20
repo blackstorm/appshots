@@ -1241,11 +1241,14 @@ function updateElementFontPickerPreview(el) {
     preview.style.fontFamily = fontValue;
 }
 
-// Device dimensions
+// Device dimensions — iPhone portrait sizes from Apple ASC screenshot specs:
+// https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/
 const deviceDimensions = {
-    'iphone-6.9': { width: 1320, height: 2868 },
-    'iphone-6.7': { width: 1290, height: 2796 },
-    'iphone-6.5': { width: 1284, height: 2778 },
+    'iphone-6.9': { width: 1320, height: 2868 }, // also accepts 1290×2796 / 1260×2736
+    'iphone-6.7': { width: 1290, height: 2796 }, // legacy label; ASC maps into 6.9" Display
+    'iphone-6.5': { width: 1284, height: 2778 }, // also accepts 1242×2688
+    'iphone-6.3': { width: 1206, height: 2622 }, // also accepts 1179×2556
+    'iphone-6.1': { width: 1170, height: 2532 }, // also accepts 1125×2436 / 1080×2340
     'iphone-5.5': { width: 1242, height: 2208 },
     'ipad-12.9': { width: 2048, height: 2732 },
     'ipad-11': { width: 1668, height: 2388 },
@@ -3937,13 +3940,8 @@ function setupEventListeners() {
     document.getElementById('languages-modal').addEventListener('click', (e) => {
         if (e.target.id === 'languages-modal') closeLanguagesModal();
     });
-
-    document.getElementById('add-language-select').addEventListener('change', (e) => {
-        if (e.target.value) {
-            addProjectLanguage(e.target.value);
-            e.target.value = '';
-        }
-    });
+    document.getElementById('languages-select-all')?.addEventListener('click', selectAllAppProjectLanguages);
+    document.getElementById('languages-select-none')?.addEventListener('click', clearProjectLanguagesKeepOne);
 
     // Screenshot translations modal events
     document.getElementById('screenshot-translations-modal-close').addEventListener('click', closeScreenshotTranslationsModal);
@@ -4774,54 +4772,164 @@ function switchGlobalLanguage(lang) {
 }
 
 // Languages modal functions
+/**
+ * MilkBaby Calendar app locales — same ids + order as RN_I18N_LOCALES
+ * (`app/apps/rn/services/i18n/constants.ts`). Endonym labels match the in-app picker.
+ */
+const APP_PROJECT_LOCALES = [
+    { code: 'en', label: 'English', flag: '🇺🇸' },
+    { code: 'de-DE', label: 'Deutsch', flag: '🇩🇪' },
+    { code: 'fr-FR', label: 'Français', flag: '🇫🇷' },
+    { code: 'es-ES', label: 'Español (España)', flag: '🇪🇸' },
+    { code: 'ja', label: '日本語', flag: '🇯🇵' },
+    { code: 'ko', label: '한국어', flag: '🇰🇷' },
+    { code: 'pt-BR', label: 'Português (Brasil)', flag: '🇧🇷' },
+    { code: 'it-IT', label: 'Italiano', flag: '🇮🇹' },
+    { code: 'nl-NL', label: 'Nederlands', flag: '🇳🇱' },
+    { code: 'zh-TW', label: '繁體中文', flag: '🇹🇼' },
+    { code: 'zh-CN', label: '简体中文', flag: '🇨🇳' },
+    { code: 'tr-TR', label: 'Türkçe', flag: '🇹🇷' },
+    { code: 'ru-RU', label: 'Русский', flag: '🇷🇺' },
+    { code: 'pl-PL', label: 'Polski', flag: '🇵🇱' },
+    { code: 'sv-SE', label: 'Svenska', flag: '🇸🇪' },
+    { code: 'da-DK', label: 'Dansk', flag: '🇩🇰' },
+    { code: 'nb-NO', label: 'Norsk bokmål', flag: '🇳🇴' },
+    { code: 'fi-FI', label: 'Suomi', flag: '🇫🇮' },
+];
+
+const APP_PROJECT_LOCALE_CODES = APP_PROJECT_LOCALES.map((l) => l.code);
+
 function openLanguagesModal() {
     document.getElementById('language-menu').classList.remove('visible');
     document.getElementById('languages-modal').classList.add('visible');
     updateLanguagesList();
-    updateAddLanguageSelect();
 }
 
 function closeLanguagesModal() {
     document.getElementById('languages-modal').classList.remove('visible');
 }
 
-/** Display label: "Chinese (Simplified) (zh)" — name + code for disambiguation. */
+/** Display label: endonym preferred for app locales, else "Name (code)". */
 function formatLanguageLabel(lang) {
+    const app = APP_PROJECT_LOCALES.find((l) => l.code === lang);
+    if (app) return app.label;
     const name = languageNames[lang] || lang.toUpperCase();
     return `${name} (${lang})`;
 }
 
+function isProjectLanguageSelected(lang) {
+    return state.projectLanguages.some((pl) => projectLanguagesEquivalent(pl, lang));
+}
+
+function findStoredProjectLanguage(lang) {
+    return state.projectLanguages.find((pl) => projectLanguagesEquivalent(pl, lang)) || null;
+}
+
+function getLanguagesModalCatalog() {
+    const extras = state.projectLanguages.filter(
+        (pl) => !APP_PROJECT_LOCALE_CODES.some((code) => projectLanguagesEquivalent(pl, code))
+    );
+    const items = APP_PROJECT_LOCALES.map((l) => ({
+        code: l.code,
+        label: l.label,
+        flag: l.flag || languageFlags[l.code] || '🏳️',
+        isApp: true,
+    }));
+    extras.forEach((code) => {
+        items.push({
+            code,
+            label: languageNames[code] || code,
+            flag: languageFlags[code] || '🏳️',
+            isApp: false,
+        });
+    });
+    return items;
+}
+
+function updateLanguagesSelectedCount() {
+    const el = document.getElementById('languages-selected-count');
+    if (!el) return;
+    const n = state.projectLanguages.length;
+    el.textContent = `${n} selected`;
+}
+
 function updateLanguagesList() {
     const container = document.getElementById('languages-list');
+    if (!container) return;
     container.innerHTML = '';
 
-    state.projectLanguages.forEach(lang => {
-        const item = document.createElement('div');
-        item.className = 'language-item';
+    const catalog = getLanguagesModalCatalog();
+    catalog.forEach((entry) => {
+        const selected = isProjectLanguageSelected(entry.code);
+        const stored = findStoredProjectLanguage(entry.code);
+        const isCurrent = stored
+            ? stored === state.currentLanguage || projectLanguagesEquivalent(stored, state.currentLanguage)
+            : entry.code === state.currentLanguage;
 
-        const flag = languageFlags[lang] || '🏳️';
-        const label = formatLanguageLabel(lang);
-        const isCurrent = lang === state.currentLanguage;
-        const isOnly = state.projectLanguages.length === 1;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'language-item' + (selected ? ' is-selected' : '') + (isCurrent && selected ? ' is-current' : '');
+        btn.setAttribute('role', 'option');
+        btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+        btn.dataset.lang = entry.code;
+        btn.title = selected
+            ? (state.projectLanguages.length <= 1 ? 'At least one language is required' : `Deselect ${entry.label}`)
+            : `Select ${entry.label}`;
 
-        item.innerHTML = `
-            <span class="flag">${flag}</span>
-            <span class="name">${label}</span>
-            ${isCurrent ? '<span class="current-badge">Current</span>' : ''}
-            <button class="remove-btn" ${isOnly ? 'disabled' : ''} title="${isOnly ? 'Cannot remove the only language' : 'Remove language'}">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M18 6L6 18M6 6l12 12"/>
+        btn.innerHTML = `
+            <span class="flag" aria-hidden="true">${entry.flag}</span>
+            <span class="name">${entry.label}<span class="name-code">${entry.code}</span></span>
+            ${isCurrent && selected ? '<span class="current-badge">Current</span>' : ''}
+            <span class="check-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M20 6L9 17l-5-5"/>
                 </svg>
-            </button>
+            </span>
         `;
 
-        const removeBtn = item.querySelector('.remove-btn');
-        if (!isOnly) {
-            removeBtn.addEventListener('click', () => removeProjectLanguage(lang));
-        }
-
-        container.appendChild(item);
+        btn.addEventListener('click', () => toggleProjectLanguage(entry.code));
+        container.appendChild(btn);
     });
+
+    updateLanguagesSelectedCount();
+}
+
+function toggleProjectLanguage(lang) {
+    const stored = findStoredProjectLanguage(lang);
+    if (stored) {
+        if (state.projectLanguages.length <= 1) return;
+        removeProjectLanguage(stored);
+        return;
+    }
+    addProjectLanguage(lang);
+}
+
+function selectAllAppProjectLanguages() {
+    APP_PROJECT_LOCALE_CODES.forEach((code) => {
+        if (!isProjectLanguageSelected(code)) {
+            addProjectLanguage(code, { silent: true });
+        }
+    });
+    updateLanguagesList();
+    updateLanguageMenu();
+    saveState();
+}
+
+function clearProjectLanguagesKeepOne() {
+    const keep =
+        findStoredProjectLanguage(state.currentLanguage) ||
+        state.projectLanguages[0] ||
+        'en';
+    [...state.projectLanguages].forEach((lang) => {
+        if (!projectLanguagesEquivalent(lang, keep)) {
+            removeProjectLanguage(lang, { silent: true });
+        }
+    });
+    updateLanguagesList();
+    updateLanguageMenu();
+    updateLanguageButton();
+    syncUIWithState();
+    saveState();
 }
 
 /** True if two language codes are the same store language (ru ≈ ru-RU, pt ≈ pt-BR). */
@@ -4847,42 +4955,8 @@ function projectLanguagesEquivalent(a, b) {
     return false;
 }
 
-function updateAddLanguageSelect() {
-    const select = document.getElementById('add-language-select');
-    select.innerHTML = '<option value="">Add a language...</option>';
-
-    // Prefer short project codes; skip long aliases (ru-RU, pt-BR, de-DE, …) when
-    // short form exists. Keep zh-tw / en-gb as distinct from zh / en.
-    const allCodes = Object.keys(languageNames);
-    const shortPreferred = allCodes.filter((lang) => {
-        if (lang !== lang.toLowerCase() && allCodes.includes(lang.toLowerCase())) {
-            return false;
-        }
-        if (lang.includes('-')) {
-            const primary = lang.split('-')[0].toLowerCase();
-            const lowerFull = lang.toLowerCase();
-            // Only keep region variants that are meaningfully different products
-            const keepLong = new Set(['zh-tw', 'zh-TW', 'en-gb', 'en-GB']);
-            if (keepLong.has(lang) || keepLong.has(lowerFull)) return true;
-            if (allCodes.includes(primary) || allCodes.includes(primary.toLowerCase())) {
-                return false;
-            }
-        }
-        return true;
-    });
-
-    shortPreferred.forEach((lang) => {
-        if (state.projectLanguages.some((pl) => projectLanguagesEquivalent(pl, lang))) return;
-
-        const flag = languageFlags[lang] || '🏳️';
-        const option = document.createElement('option');
-        option.value = lang;
-        option.textContent = `${flag} ${formatLanguageLabel(lang)}`;
-        select.appendChild(option);
-    });
-}
-
-function addProjectLanguage(lang) {
+function addProjectLanguage(lang, options = {}) {
+    const { silent = false } = options;
     if (!lang || state.projectLanguages.includes(lang)) return;
     // Block ru when ru-RU already selected (and reverse) — same store language
     if (state.projectLanguages.some((pl) => projectLanguagesEquivalent(pl, lang))) return;
@@ -4915,13 +4989,15 @@ function addProjectLanguage(lang) {
         state.defaults.text.subheadlines[lang] = '';
     }
 
-    updateLanguagesList();
-    updateAddLanguageSelect();
-    updateLanguageMenu();
-    saveState();
+    if (!silent) {
+        updateLanguagesList();
+        updateLanguageMenu();
+        saveState();
+    }
 }
 
-function removeProjectLanguage(lang) {
+function removeProjectLanguage(lang, options = {}) {
+    const { silent = false } = options;
     if (state.projectLanguages.length <= 1) return; // Must have at least one language
 
     const index = state.projectLanguages.indexOf(lang);
@@ -4929,7 +5005,7 @@ function removeProjectLanguage(lang) {
         state.projectLanguages.splice(index, 1);
 
         // If removing the current language, switch to the first available
-        if (state.currentLanguage === lang) {
+        if (projectLanguagesEquivalent(state.currentLanguage, lang)) {
             switchGlobalLanguage(state.projectLanguages[0]);
         }
 
@@ -4965,12 +5041,13 @@ function removeProjectLanguage(lang) {
             delete state.defaults.text.subheadlines[lang];
         }
 
-        updateLanguagesList();
-        updateAddLanguageSelect();
-        updateLanguageMenu();
-        updateLanguageButton();
-        syncUIWithState();
-        saveState();
+        if (!silent) {
+            updateLanguagesList();
+            updateLanguageMenu();
+            updateLanguageButton();
+            syncUIWithState();
+            saveState();
+        }
     }
 }
 
@@ -5069,19 +5146,19 @@ function updateSubheadlineLanguageUI() {
 let currentTranslateTarget = null;
 
 const languageNames = {
-    'en': 'English (US)', 'en-gb': 'English (UK)', 'de': 'German', 'fr': 'French',
-    'es': 'Spanish', 'it': 'Italian', 'pt': 'Portuguese', 'pt-br': 'Portuguese (BR)',
-    'nl': 'Dutch', 'ru': 'Russian', 'ja': 'Japanese', 'ko': 'Korean',
-    'zh': 'Chinese (Simplified)', 'zh-tw': 'Chinese (Traditional)', 'ar': 'Arabic',
-    'hi': 'Hindi', 'tr': 'Turkish', 'pl': 'Polish', 'sv': 'Swedish',
-    'da': 'Danish', 'no': 'Norwegian', 'fi': 'Finnish', 'th': 'Thai',
+    'en': 'English', 'en-gb': 'English (UK)', 'de': 'Deutsch', 'fr': 'Français',
+    'es': 'Español', 'it': 'Italiano', 'pt': 'Português', 'pt-br': 'Português (Brasil)',
+    'nl': 'Nederlands', 'ru': 'Русский', 'ja': '日本語', 'ko': '한국어',
+    'zh': '简体中文', 'zh-tw': '繁體中文', 'ar': 'Arabic',
+    'hi': 'Hindi', 'tr': 'Türkçe', 'pl': 'Polski', 'sv': 'Svenska',
+    'da': 'Dansk', 'no': 'Norsk', 'fi': 'Suomi', 'th': 'Thai',
     'vi': 'Vietnamese', 'id': 'Indonesian', 'uk': 'Ukrainian',
-    // Long codes used by baobaorili docs / copy folder names
-    'en-US': 'English (US)', 'de-DE': 'German', 'fr-FR': 'French', 'es-ES': 'Spanish',
-    'pt-BR': 'Portuguese (BR)', 'it-IT': 'Italian', 'nl-NL': 'Dutch',
-    'zh-CN': 'Chinese (Simplified)', 'zh-TW': 'Chinese (Traditional)',
-    'tr-TR': 'Turkish', 'ru-RU': 'Russian', 'pl-PL': 'Polish', 'sv-SE': 'Swedish',
-    'da-DK': 'Danish', 'nb-NO': 'Norwegian', 'fi-FI': 'Finnish'
+    // App / App Store long codes (RN_I18N_LOCALES endonyms)
+    'en-US': 'English', 'de-DE': 'Deutsch', 'fr-FR': 'Français', 'es-ES': 'Español (España)',
+    'pt-BR': 'Português (Brasil)', 'it-IT': 'Italiano', 'nl-NL': 'Nederlands',
+    'zh-CN': '简体中文', 'zh-TW': '繁體中文',
+    'tr-TR': 'Türkçe', 'ru-RU': 'Русский', 'pl-PL': 'Polski', 'sv-SE': 'Svenska',
+    'da-DK': 'Dansk', 'nb-NO': 'Norsk bokmål', 'fi-FI': 'Suomi'
 };
 
 function openTranslateModal(target) {
@@ -6879,24 +6956,53 @@ let _suppressStateSave = false;
 /** When true, skip left/right side-preview re-renders (expensive full re-draws). */
 let _suppressSidePreviews = false;
 
-/** Reused full-res canvas for export capture (avoids thrashing the on-screen canvas). */
-let _exportCanvas = null;
-let _exportCtx = null;
+/** Offscreen canvases for export (module-level so we reuse GPU buffers). */
+const _exportSurface = { canvas: null, ctx: null };
+const _opaqueSurface = { canvas: null, ctx: null };
+const _baseSurface = { canvas: null, ctx: null };
+let _exportBaseCacheKey = null;
+
+function ensureOffscreenSurface(surface, dims, { alpha, onResize } = {}) {
+    if (!surface.canvas) {
+        surface.canvas = document.createElement('canvas');
+        surface.ctx =
+            surface.canvas.getContext('2d', { alpha, desynchronized: true }) ||
+            surface.canvas.getContext('2d', { alpha }) ||
+            surface.canvas.getContext('2d');
+    }
+    if (surface.canvas.width !== dims.width || surface.canvas.height !== dims.height) {
+        surface.canvas.width = dims.width;
+        surface.canvas.height = dims.height;
+        onResize?.();
+    }
+    return surface;
+}
 
 function getExportCanvas(dims) {
-    if (!_exportCanvas) {
-        _exportCanvas = document.createElement('canvas');
-        // Prefer desynchronized when available (less main-thread blocking); fall back cleanly
-        _exportCtx =
-            _exportCanvas.getContext('2d', { alpha: true, desynchronized: true }) ||
-            _exportCanvas.getContext('2d', { alpha: true }) ||
-            _exportCanvas.getContext('2d');
-    }
-    if (_exportCanvas.width !== dims.width || _exportCanvas.height !== dims.height) {
-        _exportCanvas.width = dims.width;
-        _exportCanvas.height = dims.height;
-    }
-    return { canvas: _exportCanvas, ctx: _exportCtx };
+    return ensureOffscreenSurface(_exportSurface, dims, { alpha: true });
+}
+
+function getOpaqueExportCanvas(dims) {
+    return ensureOffscreenSurface(_opaqueSurface, dims, { alpha: false });
+}
+
+function getExportBaseCanvas(dims) {
+    return ensureOffscreenSurface(_baseSurface, dims, {
+        alpha: true,
+        onResize: () => {
+            _exportBaseCacheKey = null;
+        },
+    });
+}
+
+/** Stable key for “same device chrome / same screenshot bitmap” across locales. */
+function exportBaseCacheKeyForShot(index) {
+    const shot = state.screenshots[index];
+    if (!shot) return `missing:${index}`;
+    const img = getScreenshotImage(shot);
+    const imgKey = img?.src || (img ? `${img.width}x${img.height}` : 'none');
+    const use3D = shot.screenshot?.use3D ? '3d' : '2d';
+    return `${index}|${use3D}|${imgKey}|${state.outputDevice}`;
 }
 
 function updateCanvas(options = {}) {
@@ -7152,21 +7258,29 @@ function slideToScreenshot(newIndex, direction) {
     });
 }
 
-function renderScreenshotToCanvas(index, targetCanvas, targetCtx, dims, previewScale) {
+function renderScreenshotToCanvas(index, targetCanvas, targetCtx, dims, previewScale, options = {}) {
+    const {
+        skipText = false,
+        skipStyle = previewScale === 1,
+    } = options;
     const screenshot = state.screenshots[index];
     if (!screenshot) return;
 
     // Get localized image for current language
     const img = getScreenshotImage(screenshot);
 
-    // Set canvas size (this also clears the canvas)
-    targetCanvas.width = dims.width;
-    targetCanvas.height = dims.height;
-    targetCanvas.style.width = (dims.width * previewScale) + 'px';
-    targetCanvas.style.height = (dims.height * previewScale) + 'px';
+    // Only resize when needed — assigning width/height every frame reallocates GPU memory.
+    if (targetCanvas.width !== dims.width || targetCanvas.height !== dims.height) {
+        targetCanvas.width = dims.width;
+        targetCanvas.height = dims.height;
+    } else {
+        targetCtx.clearRect(0, 0, dims.width, dims.height);
+    }
 
-    // Clear canvas explicitly
-    targetCtx.clearRect(0, 0, dims.width, dims.height);
+    if (!skipStyle) {
+        targetCanvas.style.width = (dims.width * previewScale) + 'px';
+        targetCanvas.style.height = (dims.height * previewScale) + 'px';
+    }
 
     // Draw background for this screenshot
     const bg = screenshot.background;
@@ -7203,12 +7317,12 @@ function renderScreenshotToCanvas(index, targetCanvas, targetCtx, dims, previewS
     const popouts = screenshot.popouts || [];
     drawPopoutsToContext(targetCtx, dims, popouts, img, settings);
 
-    // Draw text
-    const txt = screenshot.text;
-    drawTextToContext(targetCtx, dims, txt);
-
-    // Elements above text
-    drawElementsToContext(targetCtx, dims, elements, 'above-text');
+    // Draw text (+ layers above text) unless caller composites them later
+    if (!skipText) {
+        const txt = screenshot.text;
+        drawTextToContext(targetCtx, dims, txt);
+        drawElementsToContext(targetCtx, dims, elements, 'above-text');
+    }
 }
 
 function drawBackgroundToContext(context, dims, bg) {
@@ -7277,19 +7391,47 @@ function drawBackgroundToContext(context, dims, bg) {
     }
 }
 
-function drawNoiseToContext(context, dims, intensity) {
-    const imageData = context.getImageData(0, 0, dims.width, dims.height);
+/** Small noise tile reused as a repeating pattern (full-frame getImageData is ~15M px). */
+let _noiseTile = null;
+let _noiseTileIntensity = null;
+
+function ensureNoiseTile(intensity) {
+    const key = Math.round(intensity);
+    if (_noiseTile && _noiseTileIntensity === key) return _noiseTile;
+
+    const size = 128;
+    if (!_noiseTile) {
+        _noiseTile = document.createElement('canvas');
+        _noiseTile.width = size;
+        _noiseTile.height = size;
+    }
+    const nctx = _noiseTile.getContext('2d', { willReadFrequently: true });
+    const imageData = nctx.createImageData(size, size);
     const data = imageData.data;
     const noiseAmount = intensity / 100;
-
     for (let i = 0; i < data.length; i += 4) {
-        const noise = (Math.random() - 0.5) * 255 * noiseAmount;
-        data[i] = Math.max(0, Math.min(255, data[i] + noise));
-        data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + noise));
-        data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + noise));
+        // Neutral gray noise centered at 128 — used with soft-light / overlay
+        const n = 128 + (Math.random() - 0.5) * 255 * noiseAmount;
+        const v = Math.max(0, Math.min(255, n));
+        data[i] = v;
+        data[i + 1] = v;
+        data[i + 2] = v;
+        data[i + 3] = Math.round(40 + 80 * noiseAmount);
     }
+    nctx.putImageData(imageData, 0, 0);
+    _noiseTileIntensity = key;
+    return _noiseTile;
+}
 
-    context.putImageData(imageData, 0, 0);
+function drawNoiseToContext(context, dims, intensity) {
+    const tile = ensureNoiseTile(intensity);
+    const pattern = context.createPattern(tile, 'repeat');
+    if (!pattern) return;
+    context.save();
+    context.globalCompositeOperation = 'soft-light';
+    context.fillStyle = pattern;
+    context.fillRect(0, 0, dims.width, dims.height);
+    context.restore();
 }
 
 function drawScreenshotToContext(context, dims, img, settings) {
@@ -8119,18 +8261,7 @@ function drawText() {
 
 function drawNoise() {
     const dims = getCanvasDimensions();
-    const imageData = ctx.getImageData(0, 0, dims.width, dims.height);
-    const data = imageData.data;
-    const intensity = getBackground().noiseIntensity / 100 * 50;
-
-    for (let i = 0; i < data.length; i += 4) {
-        const noise = (Math.random() - 0.5) * intensity;
-        data[i] = Math.min(255, Math.max(0, data[i] + noise));
-        data[i + 1] = Math.min(255, Math.max(0, data[i + 1] + noise));
-        data[i + 2] = Math.min(255, Math.max(0, data[i + 2] + noise));
-    }
-
-    ctx.putImageData(imageData, 0, 0);
+    drawNoiseToContext(ctx, dims, getBackground().noiseIntensity);
 }
 
 /**
@@ -8299,7 +8430,7 @@ function hideExportProgress() {
     if (modal) modal.classList.remove('visible');
 }
 
-/** Yield so the UI can paint progress and avoid main-thread freezes. */
+/** Yield so the UI can paint progress without freezing — prefer rAF-only (no fixed sleep). */
 function yieldToUI(ms = 0) {
     return new Promise((resolve) => {
         requestAnimationFrame(() => {
@@ -8316,18 +8447,13 @@ function syncExportPngFormatSelect() {
     select.value = state.exportPngOpaque ? 'opaque' : 'alpha';
 }
 
-/** Opaque 2D canvas for ASC-safe PNG export (no alpha channel). */
+/** Flatten source onto a reused opaque canvas (ASC rejects PNG alpha). */
 function opaqueExportCanvas(sourceCanvas) {
-    const flat = document.createElement('canvas');
-    flat.width = sourceCanvas.width;
-    flat.height = sourceCanvas.height;
-    const ctx =
-        flat.getContext('2d', { alpha: false, desynchronized: true }) ||
-        flat.getContext('2d', { alpha: false }) ||
-        flat.getContext('2d');
+    const dims = { width: sourceCanvas.width, height: sourceCanvas.height };
+    const { canvas: flat, ctx } = getOpaqueExportCanvas(dims);
     if (!ctx) throw new Error('Failed to create opaque export canvas');
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, flat.width, flat.height);
+    ctx.fillRect(0, 0, dims.width, dims.height);
     ctx.drawImage(sourceCanvas, 0, 0);
     return flat;
 }
@@ -8355,36 +8481,62 @@ function canvasToPngBlob(sourceCanvas, { opaque = state.exportPngOpaque } = {}) 
  * - re-render left/right side previews (was 2–4× cost per image)
  * - double-paint for 2D (only 3D gets a short settle + second pass)
  *
- * Assumes state.currentLanguage and per-shot text langs already set for `lang`.
+ * @param {number} index
+ * @param {string} lang
+ * @param {{ languageReady?: boolean, reuseBase?: boolean }} [opts]
+ *   languageReady — batch export already set currentLanguage / text langs
+ *   reuseBase — blit cached base (no text) then paint text only (multi-locale)
  */
-async function captureExportPng(index, lang) {
+async function captureExportPng(index, lang, opts = {}) {
+    const { languageReady = false, reuseBase = false } = opts;
     const shot = state.screenshots[index];
     if (!shot) throw new Error(`No screenshot at index ${index}`);
 
     const dims = getCanvasDimensions();
-    const { canvas: ec, ctx: ectx } = getExportCanvas(dims);
     const use3D = !!(shot.screenshot && shot.screenshot.use3D);
+    const wantOpaque = state.exportPngOpaque !== false;
 
-    // getScreenshotImage / some 3D helpers read selectedIndex + currentLanguage
+    // Paint onto opaque canvas when ASC-safe — skips a full-res flatten blit.
+    const target = wantOpaque ? getOpaqueExportCanvas(dims) : getExportCanvas(dims);
+    const ec = target.canvas;
+    const ectx = target.ctx;
+
     const prevIndex = state.selectedIndex;
     const prevLang = state.currentLanguage;
     state.selectedIndex = index;
-    state.currentLanguage = lang;
+    if (!languageReady) {
+        state.currentLanguage = lang;
+    }
 
     try {
-        if (use3D) {
-            // Texture + model need a frame to settle
-            renderScreenshotToCanvas(index, ec, ectx, dims, 1);
+        if (reuseBase && !use3D) {
+            const cacheKey = exportBaseCacheKeyForShot(index);
+            const base = getExportBaseCanvas(dims);
+            if (_exportBaseCacheKey !== cacheKey) {
+                renderScreenshotToCanvas(index, base.canvas, base.ctx, dims, 1, {
+                    skipText: true,
+                    skipStyle: true,
+                });
+                _exportBaseCacheKey = cacheKey;
+            }
+            ectx.drawImage(base.canvas, 0, 0);
+            drawTextToContext(ectx, dims, shot.text);
+            drawElementsToContext(ectx, dims, shot.elements || [], 'above-text');
+        } else if (use3D) {
+            renderScreenshotToCanvas(index, ec, ectx, dims, 1, { skipStyle: true });
             await yieldToUI(40);
-            renderScreenshotToCanvas(index, ec, ectx, dims, 1);
+            renderScreenshotToCanvas(index, ec, ectx, dims, 1, { skipStyle: true });
         } else {
-            // Single full-quality 2D pass
-            renderScreenshotToCanvas(index, ec, ectx, dims, 1);
+            renderScreenshotToCanvas(index, ec, ectx, dims, 1, { skipStyle: true });
         }
-        return await canvasToPngBlob(ec);
+
+        // Opaque target already has no alpha — encode as-is.
+        return await canvasToPngBlob(ec, { opaque: !wantOpaque });
     } finally {
         state.selectedIndex = prevIndex;
-        state.currentLanguage = prevLang;
+        if (!languageReady) {
+            state.currentLanguage = prevLang;
+        }
     }
 }
 
@@ -8481,7 +8633,7 @@ async function finishExportDestination(dest, zipFileName) {
             streamFiles: true
         });
         showExportProgress('Complete!', 'Starting download…', 100);
-        await yieldToUI(300);
+        await yieldToUI();
         const link = document.createElement('a');
         link.download = zipFileName;
         link.href = URL.createObjectURL(content);
@@ -8490,7 +8642,7 @@ async function finishExportDestination(dest, zipFileName) {
         return;
     }
     showExportProgress('Complete!', 'Saved to selected folder', 100);
-    await yieldToUI(400);
+    await yieldToUI();
 }
 
 /**
@@ -8527,40 +8679,59 @@ async function runBatchExport(languages, options = {}) {
         showExportProgress('Exporting…', 'Preparing', 1);
         await yieldToUI();
 
-        // Warm export canvas once (avoids resize on first frame)
-        getExportCanvas(getCanvasDimensions());
+        // Warm canvases once
+        const dims = getCanvasDimensions();
+        getExportCanvas(dims);
+        getExportBaseCanvas(dims);
+        if (state.exportPngOpaque !== false) getOpaqueExportCanvas(dims);
 
-        for (let langIdx = 0; langIdx < languages.length; langIdx++) {
-            const lang = languages[langIdx];
-            const langName = languageNames[lang] || lang.toUpperCase();
+        // Pipeline: encode N while write N-1 finishes.
+        // Loop shot → lang so one full base render serves all locales (text-only after).
+        let inFlightWrite = Promise.resolve();
+        const multiLocale = languages.length > 1;
 
-            // Set language once per locale (not per image)
-            state.currentLanguage = lang;
-            state.screenshots.forEach((s) => {
-                s.text.currentHeadlineLang = lang;
-                s.text.currentSubheadlineLang = lang;
-            });
+        for (let i = 0; i < totalScreenshots; i++) {
+            _exportBaseCacheKey = null; // force base rebuild for this shot
 
-            for (let i = 0; i < totalScreenshots; i++) {
+            for (let langIdx = 0; langIdx < languages.length; langIdx++) {
+                const lang = languages[langIdx];
+                const langName = languageNames[lang] || lang.toUpperCase();
+
+                state.currentLanguage = lang;
+                state.screenshots.forEach((s) => {
+                    s.text.currentHeadlineLang = lang;
+                    s.text.currentSubheadlineLang = lang;
+                });
+
                 completedItems++;
                 const percent = Math.round((completedItems / totalItems) * 92);
                 showExportProgress(
                     'Exporting…',
                     nestedByLang
-                        ? `${langName}: ${i + 1}/${totalScreenshots}`
+                        ? `${i + 1}/${totalScreenshots} · ${langName}`
                         : `Screenshot ${i + 1}/${totalScreenshots}`,
                     percent
                 );
-                // Paint progress, then encode (offscreen — main canvas stays put)
-                await yieldToUI();
+                if (completedItems === 1 || completedItems % 4 === 0 || completedItems === totalItems) {
+                    await yieldToUI();
+                }
 
-                const blob = await captureExportPng(i, lang);
+                const blob = await captureExportPng(i, lang, {
+                    languageReady: true,
+                    reuseBase: multiLocale,
+                });
                 const fileName = nestedByLang
                     ? `${lang}/screenshot-${i + 1}.png`
                     : `screenshot-${i + 1}.png`;
-                await writeExportPng(dest, fileName, blob);
+
+                const thisWrite = writeExportPng(dest, fileName, blob);
+                await inFlightWrite;
+                inFlightWrite = thisWrite;
             }
         }
+
+        await inFlightWrite;
+        _exportBaseCacheKey = null;
 
         const zipName = nestedByLang
             ? `screenshots_${state.outputDevice}_all-languages.zip`

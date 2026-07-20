@@ -3,6 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
     <title>App Store Screenshot Generator</title>
     <meta name="description" content="Free tool for creating beautiful App Store screenshots with customizable backgrounds, text overlays, and device frames.">
     <meta name="author" content="Stefan from yuzuhub.com">
@@ -219,13 +222,21 @@
                                     <span class="device-option-name">iPhone 6.9"</span>
                                     <span class="device-option-size">1320 × 2868</span>
                                 </div>
-                                <div class="device-option" data-device="iphone-6.7">
-                                    <span class="device-option-name">iPhone 6.7"</span>
-                                    <span class="device-option-size">1290 × 2796</span>
-                                </div>
                                 <div class="device-option" data-device="iphone-6.5">
                                     <span class="device-option-name">iPhone 6.5"</span>
                                     <span class="device-option-size">1284 × 2778</span>
+                                </div>
+                                <div class="device-option" data-device="iphone-6.3">
+                                    <span class="device-option-name">iPhone 6.3"</span>
+                                    <span class="device-option-size">1206 × 2622</span>
+                                </div>
+                                <div class="device-option" data-device="iphone-6.1">
+                                    <span class="device-option-name">iPhone 6.1"</span>
+                                    <span class="device-option-size">1170 × 2532</span>
+                                </div>
+                                <div class="device-option" data-device="iphone-6.7">
+                                    <span class="device-option-name">iPhone 6.7" (→ ASC 6.9")</span>
+                                    <span class="device-option-size">1290 × 2796</span>
                                 </div>
                                 <div class="device-option" data-device="iphone-5.5">
                                     <span class="device-option-name">iPhone 5.5"</span>
@@ -1820,16 +1831,18 @@
                 </button>
             </div>
 
-            <p class="modal-message">Manage the languages available for text in this project.</p>
+            <p class="modal-message">Tap to select languages for this project. App locales are listed first (same order as the MilkBaby Calendar language picker).</p>
 
-            <div class="languages-list" id="languages-list">
-                <!-- Languages will be populated by JS -->
+            <div class="languages-toolbar">
+                <span class="languages-selected-count" id="languages-selected-count"></span>
+                <div class="languages-toolbar-actions">
+                    <button type="button" class="languages-toolbar-btn" id="languages-select-all">Select all</button>
+                    <button type="button" class="languages-toolbar-btn" id="languages-select-none">Clear</button>
+                </div>
             </div>
 
-            <div class="add-language-section">
-                <select id="add-language-select" class="control-select">
-                    <option value="">Add a language...</option>
-                </select>
+            <div class="languages-list" id="languages-list" role="listbox" aria-multiselectable="true">
+                <!-- Languages will be populated by JS -->
             </div>
 
             <div class="modal-buttons">
@@ -1860,10 +1873,10 @@
                         One dir per project language, e.g. <code>en/home.png</code>, <code>zh-CN/home.png</code>.
                         Same filename across langs → same screenshot; no fixed page list.
                     </p>
-                    <label class="modal-btn modal-btn-primary batch-file-label">
+                    <button type="button" class="modal-btn modal-btn-primary batch-file-label" id="batch-screenshots-pick">
                         Choose folder
-                        <input type="file" id="batch-screenshots-input" webkitdirectory directory multiple hidden>
-                    </label>
+                    </button>
+                    <input type="file" id="batch-screenshots-input" webkitdirectory directory multiple hidden>
                 </div>
                 <div class="batch-import-card">
                     <h4>2. Copy / titles (YAML)</h4>
@@ -1871,10 +1884,10 @@
                         Same idea: pick the copy folder (e.g. <code>artifacts/appstore/copys/</code>).
                         Files like <code>en.yml</code>, <code>zh-CN.yml</code> are matched to the project’s N languages.
                     </p>
-                    <label class="modal-btn modal-btn-primary batch-file-label">
+                    <button type="button" class="modal-btn modal-btn-primary batch-file-label" id="batch-copy-pick">
                         Choose YAML folder / files
-                        <input type="file" id="batch-copy-input" webkitdirectory directory multiple accept=".yml,.yaml,.md,.txt" hidden>
-                    </label>
+                    </button>
+                    <input type="file" id="batch-copy-input" webkitdirectory directory multiple accept=".yml,.yaml,.md,.txt" hidden>
                 </div>
             </div>
 
@@ -2025,13 +2038,12 @@
         </div>
     </div>
 
-    <script src="llm.js"></script>
-    <script src="language-utils.js"></script>
-    <script src="magical-titles.js"></script>
-    <script src="lucide-icons.js"></script>
-    <script src="three-renderer.js"></script>
-    <script src="app.js"></script>
-    <!-- cache-bust: ensure batch-import locale matching fixes load -->
-    <script src="batch-import.js?v=20260719-equiv-v4"></script>
+    <script src="/llm.js"></script>
+    <script src="/language-utils.js"></script>
+    <script src="/magical-titles.js"></script>
+    <script src="/lucide-icons.js"></script>
+    <script src="/three-renderer.js"></script>
+    <script src="/app.js"></script>
+    <script src="/batch-import.js"></script>
 </body>
 </html>

@@ -14,10 +14,10 @@ A free, open-source tool for creating beautiful App Store screenshots with custo
 ## Features
 
 ### Output & Export
-- **Multiple Output Sizes**: iPhone 6.9", 6.7", 6.5", 5.5" and iPad 12.9", 11" App Store requirements, plus custom sizes
+- **Multiple Output Sizes**: iPhone **6.9" / 6.5" / 6.3" / 6.1"** (ASC portrait specs), plus 6.7"/5.5" legacy, iPad, Android, and web sizes
 - **Choose export folder**: Before batch export, pick a destination directory (native folder dialog in the desktop app; File System Access API in supported browsers). Falls back to a ZIP download when a folder cannot be chosen
 - **Batch Export**: Export one language or **all project languages** (one subfolder per language, e.g. `en/screenshot-1.png`)
-- **Export performance**: Full-resolution capture uses a dedicated offscreen canvas — skips side-preview re-renders, skips IndexedDB writes during the run, encodes with `toBlob` (not giant base64 strings), and writes files one-by-one when a folder is selected
+- **Export performance**: Shot→locale loop with **base-layer cache** (full chrome once, text-only per language), tiled noise (no full-frame `getImageData`), no per-frame canvas realloc, paint onto opaque canvas when ASC-safe, encode∥write pipeline
 - **Per-Screenshot Settings**: Each screenshot can have its own background, device settings, and text
 - **Preview = export geometry**: Device **corner radius** (and the same rounded clip path) is shared between the editor and export so PNG output matches what you see on screen
 
@@ -172,26 +172,41 @@ Perfect for non-technical users who want to run and modify the tool locally with
 
 No command line, no technical setup - just chat with Claude!
 
-#### Option 2: Run Locally (Command Line)
-
-Since this app uses IndexedDB for persistence, you need to serve it through a local web server:
+#### Option 2: Desktop app (Tauri + Vite) — recommended
 
 ```bash
-# Using Python
-cd appscreen
-python3 -m http.server 8000
-
-# Using Node.js
-npx serve .
+cd submodules/appshots   # or your appscreen clone
+npm install              # once
+npm run tauri:dev        # Vite :5173 + Tauri window
 ```
 
-Then open `http://localhost:8000` in your browser.
+One command starts **Vite** (HMR) and the desktop shell. No Python static server.
 
-#### Option 3: VS Code Live Server
+| Command | What it does |
+|---------|----------------|
+| `npm run tauri:dev` | `vite` + Tauri WebView (`devUrl` → `http://localhost:5173`) |
+| `npm run tauri:build` | `vite build` → `dist/` embedded in the installable app |
+| `npm run dev` | Browser-only Vite (no native folder dialog) |
+| `npm run build` | Production static assets in `dist/` |
 
-If you have the "Live Server" extension installed in VS Code, right-click `index.html` and select "Open with Live Server".
+Batch Import / Export folder pickers use **Tauri native dialogs** in the desktop app.
 
-#### Option 4: Docker
+#### Option 3: Browser only (Vite)
+
+```bash
+npm install
+npm run dev
+```
+
+Open the URL Vite prints (default `http://localhost:5173`).
+
+> Folder picking is more reliable in the **Tauri desktop app** (Option 2) than in Safari.
+
+#### Option 4: VS Code Live Server
+
+Prefer `npm run dev` instead. Live Server will not match the Vite `public/` layout as well.
+
+#### Option 5: Docker
 
 Run the pre-built Docker image from GitHub Container Registry:
 
@@ -237,12 +252,13 @@ Your API key is stored locally in your browser and only sent to the respective A
 
 ## Tech Stack
 
-- Vanilla JavaScript (no frameworks)
+- Vite 8 (dev server + production `dist/`)
+- Vanilla JavaScript (classic scripts under `public/`, no SPA framework)
 - HTML5 Canvas for 2D rendering (shared clip path for preview and export)
 - Three.js for 3D device mockups
 - IndexedDB for project persistence (auto-save)
 - JSZip for ZIP fallback export
-- Optional Tauri desktop shell (native folder dialogs + filesystem write)
+- Tauri 2 desktop shell (native folder dialogs + filesystem write)
 - Google Fonts API for font picker
 - Claude/OpenAI/Google APIs for translations
 - Docker + nginx for containerized deployment

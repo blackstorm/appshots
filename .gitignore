@@ -9,14 +9,16 @@
 
 # Node
 node_modules/
+bun.lock
 
 # Build output
 dist/
 out/
+frontend-dist/
 
 # Tauri
 src-tauri/target/
-frontend-dist/
+src-tauri/gen/
 *.dmg
 *.exe
 *.AppImage
