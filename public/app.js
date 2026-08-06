@@ -4795,6 +4795,7 @@ const APP_PROJECT_LOCALES = [
     { code: 'da-DK', label: 'Dansk', flag: '🇩🇰' },
     { code: 'nb-NO', label: 'Norsk bokmål', flag: '🇳🇴' },
     { code: 'fi-FI', label: 'Suomi', flag: '🇫🇮' },
+    { code: 'vi', label: 'Tiếng Việt', flag: '🇻🇳' },
 ];
 
 const APP_PROJECT_LOCALE_CODES = APP_PROJECT_LOCALES.map((l) => l.code);
