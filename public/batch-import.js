@@ -76,7 +76,7 @@ const LOCALE_TO_PROJECT = {
     'fi-FI': 'fi'
 };
 
-const SIZE_FOLDER_RE = /^(5\.5|6\.5|6\.7|6\.9|5_5|6_5|6_7|6_9)$/;
+const SIZE_FOLDER_RE = /^(5\.5|6\.1|6\.3|6\.5|6\.7|6\.9|5_5|6_1|6_3|6_5|6_7|6_9)$/;
 /** Optional numeric order in filename only (screenshot-1.png, 01-home.png) — not product-specific. */
 const SCREENSHOT_INDEX_RE = /(?:^|[_\-\s.])(?:screenshot[-_]?|shot[-_]?|screen[-_]?)?0*(\d+)(?:\.[a-z0-9]+)?$/i;
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;

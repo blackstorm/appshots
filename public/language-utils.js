@@ -394,18 +394,27 @@ function handleTranslationFileSelect(event) {
 
 /**
  * Show export language choice dialog
- * @param {Function} callback - Function to call with choice ('current' or 'all')
+ * @param {Function} callback - Function to call with (choice, sizes): 'current'|'all', device ids
  */
 function showExportLanguageDialog(callback) {
     const modal = document.getElementById('export-language-modal');
     if (!modal) {
         // Fallback if modal doesn't exist
-        callback('current');
+        callback('current', [state.outputDevice]);
         return;
     }
 
     // Store callback for later
     window._exportLanguageCallback = callback;
+
+    // Render screen-size multi-select (defaults to the current output device)
+    renderExportSizeOptions();
+
+    // Single-language projects have no "All Languages" choice
+    const allBtn = document.getElementById('export-all-languages');
+    if (allBtn) {
+        allBtn.style.display = state.projectLanguages.length > 1 ? '' : 'none';
+    }
 
     // Update current language display
     const currentLangDisplay = document.getElementById('export-current-lang');
@@ -418,9 +427,51 @@ function showExportLanguageDialog(callback) {
     modal.classList.add('visible');
 }
 
+/** Render the export screen-size checkboxes (checked = current output device). */
+function renderExportSizeOptions() {
+    const container = document.getElementById('export-size-options');
+    if (!container || typeof EXPORT_SIZE_OPTIONS === 'undefined') return;
+
+    container.innerHTML = EXPORT_SIZE_OPTIONS.map((opt) => {
+        const dims = deviceDimensions[opt.id]
+            ? `${deviceDimensions[opt.id].width} × ${deviceDimensions[opt.id].height}`
+            : opt.id === 'custom'
+                ? `${state.customWidth} × ${state.customHeight}`
+                : '';
+        const checked = opt.id === state.outputDevice ? ' checked' : '';
+        return `
+            <label class="export-size-option">
+                <input type="checkbox" value="${opt.id}"${checked}>
+                <span class="export-size-name">${opt.label}</span>
+                <span class="export-size-dims">${dims}</span>
+            </label>`;
+    }).join('');
+
+    container.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+        cb.addEventListener('change', updateExportSizeSummary);
+    });
+    updateExportSizeSummary();
+}
+
+/** Summary line under the size grid, e.g. "6.9, 6.1". */
+function updateExportSizeSummary() {
+    const summary = document.getElementById('export-size-summary');
+    if (!summary) return;
+    const checked = document.querySelectorAll('#export-size-options input[type="checkbox"]:checked');
+    const folders = [...checked].map((cb) => exportSizeFolder(cb.value));
+    summary.textContent = folders.length > 0 ? folders.join(', ') : '';
+}
+
+/** Collect the checked size ids; fall back to the current device when none. */
+function collectExportSizes() {
+    const checked = document.querySelectorAll('#export-size-options input[type="checkbox"]:checked');
+    const ids = [...checked].map((cb) => cb.value);
+    return ids.length > 0 ? ids : [state.outputDevice];
+}
+
 /**
  * Close export language dialog and execute callback
- * @param {string} choice - 'current' or 'all'
+ * @param {string} choice - 'current', 'all', or null (cancel)
  */
 function closeExportLanguageDialog(choice) {
     const modal = document.getElementById('export-language-modal');
@@ -429,7 +480,7 @@ function closeExportLanguageDialog(choice) {
     }
 
     if (window._exportLanguageCallback && choice) {
-        window._exportLanguageCallback(choice);
+        window._exportLanguageCallback(choice, collectExportSizes());
         window._exportLanguageCallback = null;
     }
 }

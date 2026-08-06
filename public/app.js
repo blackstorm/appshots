@@ -1262,6 +1262,38 @@ const deviceDimensions = {
     'web-feature': { width: 1024, height: 500 }
 };
 
+/**
+ * Export screen-size catalog for the Export Screenshots modal (multi-select).
+ * `folder` is the subdirectory created under the export destination
+ * (iPhone sizes use the inch label so `6.9/en/screenshot-1.png` round-trips
+ * through Batch Import, which treats 5.5/6.1/6.3/6.5/6.7/6.9 as size folders).
+ */
+const EXPORT_SIZE_OPTIONS = [
+    { id: 'iphone-6.9', label: 'iPhone 6.9"', folder: '6.9' },
+    { id: 'iphone-6.7', label: 'iPhone 6.7"', folder: '6.7' },
+    { id: 'iphone-6.5', label: 'iPhone 6.5"', folder: '6.5' },
+    { id: 'iphone-6.3', label: 'iPhone 6.3"', folder: '6.3' },
+    { id: 'iphone-6.1', label: 'iPhone 6.1"', folder: '6.1' },
+    { id: 'iphone-5.5', label: 'iPhone 5.5"', folder: '5.5' },
+    { id: 'ipad-12.9', label: 'iPad 12.9"', folder: 'ipad-12.9' },
+    { id: 'ipad-11', label: 'iPad 11"', folder: 'ipad-11' },
+    { id: 'android-phone', label: 'Android Phone', folder: 'android-phone' },
+    { id: 'android-phone-hd', label: 'Android Phone HD', folder: 'android-phone-hd' },
+    { id: 'android-tablet-7', label: 'Android Tablet 7"', folder: 'android-tablet-7' },
+    { id: 'android-tablet-10', label: 'Android Tablet 10"', folder: 'android-tablet-10' },
+    { id: 'web-og', label: 'Open Graph', folder: 'web-og' },
+    { id: 'web-twitter', label: 'Twitter/X Card', folder: 'web-twitter' },
+    { id: 'web-hero', label: 'Website Hero', folder: 'web-hero' },
+    { id: 'web-feature', label: 'Feature Graphic', folder: 'web-feature' },
+    { id: 'custom', label: 'Custom Size', folder: 'custom' }
+];
+
+/** Export subfolder name for a device id (iPhone → inch label, else device id). */
+function exportSizeFolder(deviceId) {
+    const opt = EXPORT_SIZE_OPTIONS.find((o) => o.id === deviceId);
+    return opt ? opt.folder : deviceId;
+}
+
 // DOM elements
 const canvas = document.getElementById('preview-canvas');
 const ctx = canvas.getContext('2d');
@@ -8394,22 +8426,14 @@ async function exportAll() {
         return;
     }
 
-    // Check if project has multiple languages configured
-    const hasMultipleLanguages = state.projectLanguages.length > 1;
-
-    if (hasMultipleLanguages) {
-        // Show language choice dialog
-        showExportLanguageDialog(async (choice) => {
-            if (choice === 'current') {
-                await exportAllForLanguage(state.currentLanguage);
-            } else if (choice === 'all') {
-                await exportAllLanguages();
-            }
-        });
-    } else {
-        // Only one language, export directly
-        await exportAllForLanguage(state.currentLanguage);
-    }
+    // Always ask for screen sizes (multi-select) + language scope.
+    showExportLanguageDialog(async (choice, sizes) => {
+        if (choice === 'current') {
+            await exportAllForLanguage(state.currentLanguage, sizes);
+        } else if (choice === 'all') {
+            await exportAllLanguages(sizes);
+        }
+    });
 }
 
 // Show export progress modal
@@ -8652,9 +8676,10 @@ async function finishExportDestination(dest, zipFileName) {
  * @param {{ nestedByLang?: boolean }} options
  */
 async function runBatchExport(languages, options = {}) {
-    const { nestedByLang = languages.length > 1 } = options;
+    const { nestedByLang = languages.length > 1, sizes = [state.outputDevice] } = options;
     const originalIndex = state.selectedIndex;
     const originalLang = state.currentLanguage;
+    const originalDevice = state.outputDevice;
     const originalTextLangs = state.screenshots.map((s) => ({
         headline: s.text.currentHeadlineLang,
         subheadline: s.text.currentSubheadlineLang
@@ -8670,7 +8695,7 @@ async function runBatchExport(languages, options = {}) {
     }
 
     const totalScreenshots = state.screenshots.length;
-    const totalItems = languages.length * totalScreenshots;
+    const totalItems = sizes.length * languages.length * totalScreenshots;
     let completedItems = 0;
 
     _suppressStateSave = true;
@@ -8687,56 +8712,62 @@ async function runBatchExport(languages, options = {}) {
         if (state.exportPngOpaque !== false) getOpaqueExportCanvas(dims);
 
         // Pipeline: encode N while write N-1 finishes.
-        // Loop shot → lang so one full base render serves all locales (text-only after).
+        // Loop size → shot → lang so one full base render serves all locales (text-only after).
         let inFlightWrite = Promise.resolve();
         const multiLocale = languages.length > 1;
 
-        for (let i = 0; i < totalScreenshots; i++) {
-            _exportBaseCacheKey = null; // force base rebuild for this shot
+        for (const size of sizes) {
+            state.outputDevice = size;
+            const sizeFolder = exportSizeFolder(size);
 
-            for (let langIdx = 0; langIdx < languages.length; langIdx++) {
-                const lang = languages[langIdx];
-                const langName = languageNames[lang] || lang.toUpperCase();
+            for (let i = 0; i < totalScreenshots; i++) {
+                _exportBaseCacheKey = null; // force base rebuild for this shot + size
 
-                state.currentLanguage = lang;
-                state.screenshots.forEach((s) => {
-                    s.text.currentHeadlineLang = lang;
-                    s.text.currentSubheadlineLang = lang;
-                });
+                for (let langIdx = 0; langIdx < languages.length; langIdx++) {
+                    const lang = languages[langIdx];
+                    const langName = languageNames[lang] || lang.toUpperCase();
 
-                completedItems++;
-                const percent = Math.round((completedItems / totalItems) * 92);
-                showExportProgress(
-                    'Exporting…',
-                    nestedByLang
-                        ? `${i + 1}/${totalScreenshots} · ${langName}`
-                        : `Screenshot ${i + 1}/${totalScreenshots}`,
-                    percent
-                );
-                if (completedItems === 1 || completedItems % 4 === 0 || completedItems === totalItems) {
-                    await yieldToUI();
+                    state.currentLanguage = lang;
+                    state.screenshots.forEach((s) => {
+                        s.text.currentHeadlineLang = lang;
+                        s.text.currentSubheadlineLang = lang;
+                    });
+
+                    completedItems++;
+                    const percent = Math.round((completedItems / totalItems) * 92);
+                    showExportProgress(
+                        'Exporting…',
+                        nestedByLang
+                            ? `${sizeFolder} · ${i + 1}/${totalScreenshots} · ${langName}`
+                            : `${sizeFolder} · Screenshot ${i + 1}/${totalScreenshots}`,
+                        percent
+                    );
+                    if (completedItems === 1 || completedItems % 4 === 0 || completedItems === totalItems) {
+                        await yieldToUI();
+                    }
+
+                    const blob = await captureExportPng(i, lang, {
+                        languageReady: true,
+                        reuseBase: multiLocale,
+                    });
+                    const fileName = nestedByLang
+                        ? `${sizeFolder}/${lang}/screenshot-${i + 1}.png`
+                        : `${sizeFolder}/screenshot-${i + 1}.png`;
+
+                    const thisWrite = writeExportPng(dest, fileName, blob);
+                    await inFlightWrite;
+                    inFlightWrite = thisWrite;
                 }
-
-                const blob = await captureExportPng(i, lang, {
-                    languageReady: true,
-                    reuseBase: multiLocale,
-                });
-                const fileName = nestedByLang
-                    ? `${lang}/screenshot-${i + 1}.png`
-                    : `screenshot-${i + 1}.png`;
-
-                const thisWrite = writeExportPng(dest, fileName, blob);
-                await inFlightWrite;
-                inFlightWrite = thisWrite;
             }
         }
 
         await inFlightWrite;
         _exportBaseCacheKey = null;
 
+        const sizesLabel = sizes.map(exportSizeFolder).join('_');
         const zipName = nestedByLang
-            ? `screenshots_${state.outputDevice}_all-languages.zip`
-            : `screenshots_${state.outputDevice}_${languages[0]}.zip`;
+            ? `screenshots_${sizesLabel}_all-languages.zip`
+            : `screenshots_${sizesLabel}_${languages[0]}.zip`;
         await finishExportDestination(dest, zipName);
 
         if (dest.type === 'tauri' || dest.type === 'fs-access') {
@@ -8747,9 +8778,10 @@ async function runBatchExport(languages, options = {}) {
         console.error('Batch export failed:', err);
         await showAppAlert('Export failed: ' + (err.message || String(err)), 'error');
     } finally {
-        // Always restore UI language / selection
+        // Always restore UI language / device / selection
         state.selectedIndex = originalIndex;
         state.currentLanguage = originalLang;
+        state.outputDevice = originalDevice;
         state.screenshots.forEach((s, i) => {
             s.text.currentHeadlineLang = originalTextLangs[i].headline;
             s.text.currentSubheadlineLang = originalTextLangs[i].subheadline;
@@ -8764,13 +8796,13 @@ async function runBatchExport(languages, options = {}) {
 }
 
 // Export all screenshots for a specific language
-async function exportAllForLanguage(lang) {
-    await runBatchExport([lang], { nestedByLang: false });
+async function exportAllForLanguage(lang, sizes) {
+    await runBatchExport([lang], { nestedByLang: false, sizes });
 }
 
 // Export all screenshots for all languages (separate folders)
-async function exportAllLanguages() {
-    await runBatchExport(state.projectLanguages.slice(), { nestedByLang: true });
+async function exportAllLanguages(sizes) {
+    await runBatchExport(state.projectLanguages.slice(), { nestedByLang: true, sizes });
 }
 
 // ===== Emoji Picker (inline dropdown) =====

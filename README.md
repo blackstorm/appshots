@@ -16,7 +16,7 @@ A free, open-source tool for creating beautiful App Store screenshots with custo
 ### Output & Export
 - **Multiple Output Sizes**: iPhone **6.9" / 6.5" / 6.3" / 6.1"** (ASC portrait specs), plus 6.7"/5.5" legacy, iPad, Android, and web sizes
 - **Choose export folder**: Before batch export, pick a destination directory (native folder dialog in the desktop app; File System Access API in supported browsers). Falls back to a ZIP download when a folder cannot be chosen
-- **Batch Export**: Export one language or **all project languages** (one subfolder per language, e.g. `en/screenshot-1.png`)
+- **Batch Export**: Pick **one or more screen sizes** in the Export Screenshots modal, then export one language or **all project languages** (one subfolder per size, then per language, e.g. `6.9/en/screenshot-1.png`)
 - **Export performance**: Shot→locale loop with **base-layer cache** (full chrome once, text-only per language), tiled noise (no full-frame `getImageData`), no per-frame canvas realloc, paint onto opaque canvas when ASC-safe, encode∥write pipeline
 - **Per-Screenshot Settings**: Each screenshot can have its own background, device settings, and text
 - **Preview = export geometry**: Device **corner radius** (and the same rounded clip path) is shared between the editor and export so PNG output matches what you see on screen
@@ -93,7 +93,7 @@ my-shots/
 
 - Same **filename** → same screenshot slot across languages  
 - Locale folder names are matched to project languages with common aliases (`zh-CN` → `zh`, `de-DE` → `de`, `pt-BR` → `pt`, `nb-NO` → `no`, …)  
-- Optional size folders in the path (e.g. `6.9/`) are ignored for matching  
+- Optional size folders in the path (e.g. `6.9/`, `6.1/`, `5.5/`) are ignored for matching  
 
 **Titles (YAML)** — one file per locale, or a multi-locale map:
 
