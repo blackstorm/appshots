@@ -1,6 +1,38 @@
 import { defineConfig } from 'vite';
+import { readdirSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 
 const host = process.env.TAURI_DEV_HOST;
+
+const FRAMES_DIR = 'public/img/frames';
+const MANIFEST = join(FRAMES_DIR, 'manifest.json');
+
+/**
+ * Scan public/img/frames/*.png and emit a manifest consumed by app.js.
+ * Runs on dev-server start (regenerated each launch) and before every build,
+ * so dropping a new shell PNG into the folder is enough — no code changes.
+ */
+function typeFrameManifest() {
+  const generate = () => {
+    mkdirSync(FRAMES_DIR, { recursive: true });
+    const files = readdirSync(FRAMES_DIR)
+      .filter(f => f.toLowerCase().endsWith('.png'))
+      .sort();
+    writeFileSync(MANIFEST, JSON.stringify({ frames: files }, null, 2) + '\n');
+  };
+  return {
+    name: 'type-frame-manifest',
+    buildStart() {
+      generate();
+    },
+    configureServer(server) {
+      // Regenerate when shells are added/removed while dev server runs
+      server.watcher.add(FRAMES_DIR);
+      server.watcher.on('add', f => { if (f.includes('img/frames') && f.endsWith('.png')) generate(); });
+      server.watcher.on('unlink', f => { if (f.includes('img/frames') && f.endsWith('.png')) generate(); });
+    },
+  };
+}
 
 /**
  * Vite 8 + Tauri 2.
@@ -10,6 +42,7 @@ const host = process.env.TAURI_DEV_HOST;
  */
 export default defineConfig({
   clearScreen: false,
+  plugins: [typeFrameManifest()],
   // Tauri expects a fixed port; fail if taken instead of silently switching.
   server: {
     port: 5173,

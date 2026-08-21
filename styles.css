@@ -598,6 +598,28 @@ html.tauri-app .right-sidebar {
     color: var(--accent);
 }
 
+.slider-step-btn {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: color 0.15s;
+}
+
+.slider-step-btn:hover {
+    color: var(--accent);
+}
+
 input[type="text"],
 input[type="number"],
 select,
@@ -790,6 +812,40 @@ input[type="range"]::-webkit-slider-thumb {
     height: 14px;
 }
 
+/* Number input with clickable +/− steppers (native spin buttons are hidden) */
+.number-stepper {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.number-stepper-buttons {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.number-stepper-buttons button {
+    width: 16px;
+    height: 13px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    font-size: 10px;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: color 0.15s;
+}
+
+.number-stepper-buttons button:hover {
+    color: var(--text-primary);
+}
+
 /* Legacy text-style-group - keeping for backwards compatibility */
 .text-style-group {
     display: flex;
@@ -843,6 +899,14 @@ input[type="range"]::-webkit-slider-thumb {
     height: 40px;
     border-radius: 8px;
     cursor: pointer;
+}
+
+.gradient-stop input[type="text"] {
+    width: 84px;
+    flex-shrink: 0;
+    padding: 10px 8px;
+    font-family: 'SF Mono', Menlo, monospace;
+    font-size: 12px;
 }
 
 .gradient-stop input[type="number"] {
@@ -1810,6 +1874,55 @@ input[type="range"]::-webkit-slider-thumb {
 .frame-color-swatch.active {
     border-color: #fff;
     box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* Type Frame (device shell) thumbnails */
+.type-frame-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+    gap: 8px;
+}
+
+.type-frame-thumb {
+    position: relative;
+    aspect-ratio: 1 / 2;
+    border-radius: 6px;
+    border: 2px solid transparent;
+    background: var(--bg-secondary, #2a2a2e);
+    cursor: pointer;
+    overflow: hidden;
+    padding: 0;
+    transition: all 0.15s;
+}
+
+.type-frame-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+}
+
+.type-frame-thumb:hover {
+    transform: scale(1.05);
+}
+
+.type-frame-thumb.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+}
+
+.type-frame-thumb .type-frame-label {
+    position: absolute;
+    left: 0; right: 0; bottom: 0;
+    font-size: 9px;
+    line-height: 1.2;
+    padding: 2px 3px;
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 /* Tabs */
