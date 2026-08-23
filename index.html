@@ -566,6 +566,7 @@
                     <label class="control-label">Device Type</label>
                     <div class="btn-group" id="device-type-selector">
                         <button class="active" data-type="2d">2D</button>
+                        <button data-type="frame">Frame</button>
                         <button data-type="3d">3D</button>
                     </div>
                 </div>
@@ -700,7 +701,7 @@
                 <div id="2d-only-settings">
                     <div class="divider"></div>
 
-                    <div class="control-group">
+                    <div class="control-group" id="corner-radius-group">
                         <label class="control-label">Corner Radius</label>
                         <div class="control-row">
                             <input type="range" id="corner-radius" min="0" max="100" value="24">
@@ -804,12 +805,15 @@
                             <span class="range-value" id="frame-opacity-value">100%</span>
                         </div>
                     </div>
+                </div>
+                </div><!-- end 2d-only-settings -->
+                <div id="frame-device-section" style="display: none;">
+                    <div class="divider"></div>
                     <div class="control-group">
-                        <label class="control-label">Type Frame</label>
+                        <label class="control-label">Device Frame</label>
                         <div class="type-frame-grid" id="type-frame-grid"></div>
                     </div>
                 </div>
-                </div><!-- end 2d-only-settings -->
 
                 <div id="3d-tip" class="tip-box" style="display: none;">
                     <img src="img/info.svg" width="16" height="16" alt="Info">
@@ -876,7 +880,10 @@
                     <input type="hidden" id="headline-font" value="-apple-system, BlinkMacSystemFont, 'SF Pro Display'">
                     <div class="text-style-bar" id="headline-style">
                         <input type="number" id="headline-size" min="12" max="300" value="100" title="Font Size">
-                        <input type="color" id="headline-color" value="#ffffff" title="Text Color">
+                        <div class="text-style-bar-color">
+                            <input type="color" id="headline-color" value="#ffffff" title="Text Color">
+                            <input type="text" id="headline-color-hex" class="text-style-hex" value="#ffffff" maxlength="7" spellcheck="false" title="Hex color" aria-label="Headline hex color">
+                        </div>
                         <select id="headline-weight" title="Font Weight">
                             <option value="300">Light</option>
                             <option value="400">Regular</option>
@@ -997,7 +1004,10 @@
                     <input type="hidden" id="subheadline-font" value="-apple-system, BlinkMacSystemFont, 'SF Pro Display'">
                     <div class="text-style-bar" id="subheadline-style">
                         <input type="number" id="subheadline-size" min="12" max="200" value="50" title="Font Size">
-                        <input type="color" id="subheadline-color" value="#ffffff" title="Text Color">
+                        <div class="text-style-bar-color">
+                            <input type="color" id="subheadline-color" value="#ffffff" title="Text Color">
+                            <input type="text" id="subheadline-color-hex" class="text-style-hex" value="#ffffff" maxlength="7" spellcheck="false" title="Hex color" aria-label="Subheadline hex color">
+                        </div>
                         <select id="subheadline-weight" title="Font Weight">
                             <option value="300">Light</option>
                             <option value="400" selected>Regular</option>
@@ -2066,6 +2076,7 @@
         </div>
     </div>
 
+    <script src="/type-frame-layout.js"></script>
     <script src="/llm.js"></script>
     <script src="/language-utils.js"></script>
     <script src="/magical-titles.js"></script>

@@ -472,52 +472,46 @@ html.tauri-app .right-sidebar {
     background: var(--accent-subtle);
 }
 
-/* Drag handle */
-.drag-handle {
+/* Reorder buttons — replaces drag handle */
+.reorder-buttons {
     display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 16px;
-    color: var(--text-secondary);
-    opacity: 0.4;
-    cursor: grab;
+    flex-direction: column;
+    gap: 2px;
     flex-shrink: 0;
 }
 
-.drag-handle:hover {
-    opacity: 0.8;
-}
-
-.screenshot-item:active .drag-handle {
-    cursor: grabbing;
-}
-
-/* Drag and drop states */
-.screenshot-item.dragging {
-    opacity: 0.5;
+.reorder-btn {
+    width: 24px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--border-color);
     background: var(--bg-primary);
+    color: var(--text-primary);
+    cursor: pointer;
+    border-radius: 5px;
+    padding: 0;
+    transition: all 0.15s;
+    opacity: 0.9;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.04);
 }
 
-.screenshot-item.drag-insert-after::after {
-    content: '';
-    position: absolute;
-    bottom: -3px;
-    left: 0;
-    right: 0;
-    height: 2px;
-    background: var(--accent);
-    border-radius: 1px;
+.reorder-btn:hover:not(:disabled) {
+    background: #fff;
+    color: var(--accent);
+    border-color: var(--accent);
+    opacity: 1;
+    box-shadow: 0 2px 4px rgba(0,0,0,0.08);
 }
 
-.screenshot-item.drag-insert-before::before {
-    content: '';
-    position: absolute;
-    top: -3px;
-    left: 0;
-    right: 0;
-    height: 2px;
-    background: var(--accent);
-    border-radius: 1px;
+.reorder-btn:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+}
+
+.reorder-btn:active:not(:disabled) {
+    transform: scale(0.96);
 }
 
 /* Set as Default button */
@@ -739,14 +733,39 @@ input[type="range"]::-webkit-slider-thumb {
     margin: 0;
 }
 
+.text-style-bar-color {
+    display: flex;
+    align-items: center;
+    flex: 1 1 110px;
+    min-width: 108px;
+    height: 32px;
+    background: var(--bg-primary);
+    border-radius: 6px;
+    padding-right: 6px;
+}
+
 .text-style-bar input[type="color"] {
     width: 32px;
     height: 32px;
     padding: 2px;
-    background: var(--bg-primary);
+    background: transparent;
     border: none;
     border-radius: 6px;
     cursor: pointer;
+    flex-shrink: 0;
+}
+
+.text-style-bar .text-style-hex {
+    flex: 1;
+    min-width: 0;
+    width: 72px;
+    padding: 0 2px 0 0;
+    background: transparent;
+    border: none;
+    color: var(--text-primary);
+    font-family: 'SF Mono', Menlo, monospace;
+    font-size: 11px;
+    letter-spacing: -0.02em;
 }
 
 .text-style-bar input[type="color"]::-webkit-color-swatch-wrapper {

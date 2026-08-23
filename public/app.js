@@ -37,6 +37,7 @@ const state = {
             rotation: 0,
             perspective: 0,
             cornerRadius: 24,
+            deviceMode: '2d',
             use3D: false,
             device3D: 'iphone',
             rotation3D: { x: 0, y: 0, z: 0 },
@@ -110,6 +111,7 @@ const baseTextDefaults = JSON.parse(JSON.stringify(state.defaults.text));
 let selectedElementId = null;
 let selectedPopoutId = null;
 let draggingElement = null;
+let draggingScreenshot = null;
 
 // Preload laurel SVG images for element frames
 const laurelImages = {};
@@ -162,6 +164,9 @@ const TYPE_FRAME_GEOMETRY = {};
 /**
  * Find the transparent screen cutout of a frame overlay by scanning outward
  * from the bitmap center along both axes until alpha turns opaque.
+ * Vertical scans use a quarter-width offset to avoid the Dynamic Island /
+ * notch at the center top, which would otherwise truncate the measured
+ * height and stretch the shell non-uniformly.
  */
 function getTypeFrameGeometry(img) {
     const key = img.src;
@@ -181,13 +186,14 @@ function getTypeFrameGeometry(img) {
         return null; // Tainted canvas — frame asset must be same-origin
     }
     const cx = W >> 1, cy = H >> 1;
+    const qx = (W * 0.25) | 0;
     const opaque = (x, y) => data[(y * W + x) * 4 + 3] > 200;
 
     let left = -1, right = -1, top = -1, bottom = -1;
     for (let x = cx; x >= 0 && left < 0; x--) if (opaque(x, cy)) left = x + 1;
     for (let x = cx; x < W && right < 0; x++) if (opaque(x, cy)) right = x - 1;
-    for (let y = cy; y >= 0 && top < 0; y--) if (opaque(cx, y)) top = y + 1;
-    for (let y = cy; y < H && bottom < 0; y++) if (opaque(cx, y)) bottom = y - 1;
+    for (let y = cy; y >= 0 && top < 0; y--) if (opaque(qx, y)) top = y + 1;
+    for (let y = cy; y < H && bottom < 0; y++) if (opaque(qx, y)) bottom = y - 1;
     if (left < 0 || right < 0 || top < 0 || bottom < 0 || right <= left || bottom <= top) return null;
 
     const geo = { x: left, y: top, w: right - left + 1, h: bottom - top + 1 };
@@ -227,6 +233,24 @@ function getScreenshotSettings() {
     const screenshot = getCurrentScreenshot();
     return screenshot ? screenshot.screenshot : state.defaults.screenshot;
 }
+
+function getDeviceMode(settings) {
+    const s = settings || getScreenshotSettings();
+    if (s.deviceMode) return s.deviceMode;
+    if (s.use3D) return '3d';
+    if (s.typeFrame && s.typeFrame !== 'none') return 'frame';
+    return '2d';
+}
+
+function setDeviceMode(mode) {
+    const ss = getScreenshotSettings();
+    ss.deviceMode = mode;
+    ss.use3D = (mode === '3d');
+    if (mode === 'frame' && (!ss.typeFrame || ss.typeFrame === 'none')) {
+        if (TYPE_FRAMES.length > 0) ss.typeFrame = TYPE_FRAMES[0].id;
+    }
+}
+
 
 function getText() {
     const screenshot = getCurrentScreenshot();
@@ -1769,7 +1793,7 @@ function saveState() {
 // Old: xOffset = ((x-50)/50)*2, yOffset = -((y-50)/50)*3
 // New: xOffset = ((x-50)/50)*(1-scale)*0.9, yOffset = -((y-50)/50)*(1-scale)*2
 function migrate3DPosition(screenshotSettings) {
-    if (!screenshotSettings?.use3D) return; // Only migrate 3D screenshots
+    if (getDeviceMode(screenshotSettings) !== '3d') return; // Only migrate 3D screenshots
 
     const scale = (screenshotSettings.scale || 70) / 100;
     const oldX = screenshotSettings.x ?? 50;
@@ -2485,7 +2509,7 @@ function syncUIWithState() {
     document.getElementById('headline-font').value = txt.headlineFont;
     updateFontPickerPreview();
     document.getElementById('headline-size').value = headlineLayout.headlineSize;
-    document.getElementById('headline-color').value = txt.headlineColor;
+    setHexColorInputs('headline-color', 'headline-color-hex', txt.headlineColor);
     document.getElementById('headline-weight').value = txt.headlineWeight;
     // Sync text style buttons
     document.querySelectorAll('#headline-style button[data-style]').forEach(btn => {
@@ -2508,7 +2532,7 @@ function syncUIWithState() {
     document.getElementById('subheadline-text').value = currentSubheadline;
     document.getElementById('subheadline-font').value = txt.subheadlineFont || txt.headlineFont;
     document.getElementById('subheadline-size').value = subheadlineLayout.subheadlineSize;
-    document.getElementById('subheadline-color').value = txt.subheadlineColor;
+    setHexColorInputs('subheadline-color', 'subheadline-color-hex', txt.subheadlineColor);
     document.getElementById('subheadline-opacity').value = txt.subheadlineOpacity;
     document.getElementById('subheadline-opacity-value').textContent = formatValue(txt.subheadlineOpacity) + '%';
     document.getElementById('subheadline-weight').value = txt.subheadlineWeight || '400';
@@ -2532,18 +2556,18 @@ function syncUIWithState() {
     updateHeadlineLanguageUI();
     updateSubheadlineLanguageUI();
 
-    // 3D mode
-    const use3D = ss.use3D || false;
+    // Device mode: 2d / frame / 3d
+    const mode = getDeviceMode(ss);
     const device3D = ss.device3D || 'iphone';
     const rotation3D = ss.rotation3D || { x: 0, y: 0, z: 0 };
     document.querySelectorAll('#device-type-selector button').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.type === (use3D ? '3d' : '2d'));
+        btn.classList.toggle('active', btn.dataset.type === mode);
     });
     document.querySelectorAll('#device-3d-selector button').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.model === device3D);
     });
     updateFrameColorSwatches(device3D, ss.frameColor);
-    document.getElementById('rotation-3d-options').style.display = use3D ? 'block' : 'none';
+    document.getElementById('rotation-3d-options').style.display = mode === '3d' ? 'block' : 'none';
     document.getElementById('rotation-3d-x').value = rotation3D.x;
     document.getElementById('rotation-3d-x-value').textContent = formatValue(rotation3D.x) + '°';
     document.getElementById('rotation-3d-y').value = rotation3D.y;
@@ -2551,17 +2575,29 @@ function syncUIWithState() {
     document.getElementById('rotation-3d-z').value = rotation3D.z;
     document.getElementById('rotation-3d-z-value').textContent = formatValue(rotation3D.z) + '°';
 
-    // Hide 2D-only settings in 3D mode, show 3D tip
-    document.getElementById('2d-only-settings').style.display = use3D ? 'none' : 'block';
-    document.getElementById('position-presets-section').style.display = use3D ? 'none' : 'block';
-    document.getElementById('frame-color-section').style.display = use3D ? 'block' : 'none';
-    document.getElementById('3d-tip').style.display = use3D ? 'flex' : 'none';
+    const is2D = mode === '2d';
+    const isFrame = mode === 'frame';
+    const is3D = mode === '3d';
+    document.getElementById('2d-only-settings').style.display = is3D ? 'none' : 'block';
+    document.getElementById('position-presets-section').style.display = is3D ? 'none' : 'block';
+    document.getElementById('frame-color-section').style.display = is3D ? 'block' : 'none';
+    document.getElementById('3d-tip').style.display = is3D ? 'flex' : 'none';
+    const frameDeviceSection = document.getElementById('frame-device-section');
+    if (frameDeviceSection) frameDeviceSection.style.display = isFrame ? 'block' : 'none';
+    // Frame mode: hide Border only, keep Corner Radius and other 2D controls (user may adjust screenshot radius to match shell)
+    const borderToggleGroup = document.querySelector('[data-target="frame-options"]')?.closest('.control-group');
+    const frameOptions = document.getElementById('frame-options');
+    if (borderToggleGroup) borderToggleGroup.style.display = isFrame ? 'none' : '';
+    if (frameOptions && isFrame) frameOptions.style.display = 'none';
+    const cornerRadiusGroup = document.getElementById('corner-radius-group');
+    if (cornerRadiusGroup) cornerRadiusGroup.style.display = is3D ? 'none' : '';
+    updateTypeFrameGrid(ss.typeFrame || 'none');
 
     // Show/hide 3D renderer and switch model if needed
     if (typeof showThreeJS === 'function') {
-        showThreeJS(use3D);
+        showThreeJS(is3D);
     }
-    if (use3D && typeof switchPhoneModel === 'function') {
+    if (is3D && typeof switchPhoneModel === 'function') {
         switchPhoneModel(device3D);
     }
 
@@ -3033,6 +3069,28 @@ function setupElementCanvasDrag() {
         return snapped;
     }
 
+    function getScreenshotHitRect() {
+        const screenshot = getCurrentScreenshot();
+        if (!screenshot) return null;
+        const img = getScreenshotImage(screenshot);
+        if (!img) return null;
+        const dims = getCanvasDimensions();
+        const settings = getScreenshotSettings();
+        if (getDeviceMode(settings) === '3d') return null;
+        const { box, frameLayout } = screenshotPlacement(dims, img, settings);
+        const hit = frameLayout ? frameLayout.frame : box;
+        return { x: hit.x, y: hit.y, w: hit.w, h: hit.h, moveX: box.moveX, moveY: box.moveY, settings };
+    }
+
+    function hitTestScreenshot(canvasX, canvasY) {
+        const rect = getScreenshotHitRect();
+        if (!rect) return null;
+        if (canvasX >= rect.x && canvasX <= rect.x + rect.w && canvasY >= rect.y && canvasY <= rect.y + rect.h) {
+            return rect;
+        }
+        return null;
+    }
+
     function hitTestPopouts(canvasX, canvasY) {
         const popouts = getPopouts();
         const dims = getCanvasDimensions();
@@ -3129,13 +3187,40 @@ function setupElementCanvasDrag() {
         }
     }
 
+    function applyScreenshotDrag(coords) {
+        if (!draggingScreenshot) return;
+        const dx = coords.x - draggingScreenshot.startX;
+        const dy = coords.y - draggingScreenshot.startY;
+        const rect = draggingScreenshot.rect;
+        const newX = Math.max(0, Math.min(100, draggingScreenshot.origX + (dx / rect.moveX) * 100));
+        const newY = Math.max(0, Math.min(100, draggingScreenshot.origY + (dy / rect.moveY) * 100));
+        rect.settings.x = newX;
+        rect.settings.y = newY;
+        const xSlider = document.getElementById('screenshot-x');
+        const ySlider = document.getElementById('screenshot-y');
+        const xVal = document.getElementById('screenshot-x-value');
+        const yVal = document.getElementById('screenshot-y-value');
+        if (xSlider) xSlider.value = rect.settings.x;
+        if (ySlider) ySlider.value = rect.settings.y;
+        if (xVal) xVal.textContent = Math.round(rect.settings.x) + '%';
+        if (yVal) yVal.textContent = Math.round(rect.settings.y) + '%';
+        updateCanvas();
+    }
+
     function clearDrag() {
+        let needsUpdate = false;
         if (draggingElement) {
             draggingElement = null;
             activeSnapGuides = { x: null, y: null };
             canvasWrapper.classList.remove('element-dragging');
-            updateCanvas(); // redraw without guides
+            needsUpdate = true;
         }
+        if (draggingScreenshot) {
+            draggingScreenshot = null;
+            canvasWrapper.classList.remove('element-dragging');
+            needsUpdate = true;
+        }
+        if (needsUpdate) updateCanvas();
     }
 
     previewCanvas.addEventListener('mousedown', (e) => {
@@ -3197,15 +3282,35 @@ function setupElementCanvasDrag() {
             if (elementsTab && !elementsTab.classList.contains('active')) {
                 elementsTab.click();
             }
+            return;
+        }
+
+        const screenshotHit = hitTestScreenshot(coords.x, coords.y);
+        if (screenshotHit) {
+            e.preventDefault();
+            draggingScreenshot = {
+                startX: coords.x,
+                startY: coords.y,
+                origX: screenshotHit.settings.x,
+                origY: screenshotHit.settings.y,
+                rect: screenshotHit
+            };
+            canvasWrapper.classList.add('element-dragging');
+            return;
         }
     });
 
     window.addEventListener('mousemove', (e) => {
+        if (draggingScreenshot) {
+            e.preventDefault();
+            applyScreenshotDrag(getCanvasCoords(e));
+            return;
+        }
         if (!draggingElement) {
             // Hover detection
             const coords = getCanvasCoords(e);
             const popoutHit = hitTestPopouts(coords.x, coords.y);
-            const hit = popoutHit || hitTestElements(coords.x, coords.y);
+            const hit = popoutHit || hitTestElements(coords.x, coords.y) || hitTestScreenshot(coords.x, coords.y);
             canvasWrapper.classList.toggle('element-hover', !!hit);
             return;
         }
@@ -3255,10 +3360,29 @@ function setupElementCanvasDrag() {
             selectedElementId = hit.id;
             updateElementsList();
             updateElementProperties();
+            return;
+        }
+
+        const screenshotHit = hitTestScreenshot(coords.x, coords.y);
+        if (screenshotHit) {
+            e.preventDefault();
+            draggingScreenshot = {
+                startX: coords.x,
+                startY: coords.y,
+                origX: screenshotHit.settings.x,
+                origY: screenshotHit.settings.y,
+                rect: screenshotHit
+            };
+            canvasWrapper.classList.add('element-dragging');
         }
     }, { passive: false });
 
     previewCanvas.addEventListener('touchmove', (e) => {
+        if (draggingScreenshot) {
+            e.preventDefault();
+            applyScreenshotDrag(getCanvasCoords(e));
+            return;
+        }
         if (!draggingElement) return;
         e.preventDefault();
         applyDragMove(getCanvasCoords(e));
@@ -4784,6 +4908,14 @@ function setupEventListeners() {
 
     document.getElementById('headline-color').addEventListener('input', (e) => {
         setTextValue('headlineColor', e.target.value);
+        document.getElementById('headline-color-hex').value = e.target.value;
+        updateCanvas();
+    });
+    document.getElementById('headline-color-hex').addEventListener('input', (e) => {
+        const hex = normalizeHexColor(e.target.value);
+        if (!hex) return;
+        setTextValue('headlineColor', hex);
+        document.getElementById('headline-color').value = hex;
         updateCanvas();
     });
 
@@ -4854,6 +4986,14 @@ function setupEventListeners() {
 
     document.getElementById('subheadline-color').addEventListener('input', (e) => {
         setTextValue('subheadlineColor', e.target.value);
+        document.getElementById('subheadline-color-hex').value = e.target.value;
+        updateCanvas();
+    });
+    document.getElementById('subheadline-color-hex').addEventListener('input', (e) => {
+        const hex = normalizeHexColor(e.target.value);
+        if (!hex) return;
+        setTextValue('subheadlineColor', hex);
+        document.getElementById('subheadline-color').value = hex;
         updateCanvas();
     });
 
@@ -4896,27 +5036,36 @@ function setupEventListeners() {
         });
     });
 
-    // Device type selector (2D/3D)
+    // Device type selector (2D/Frame/3D)
     document.querySelectorAll('#device-type-selector button').forEach(btn => {
         btn.addEventListener('click', () => {
             document.querySelectorAll('#device-type-selector button').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
 
-            const use3D = btn.dataset.type === '3d';
-            setScreenshotSetting('use3D', use3D);
-            document.getElementById('rotation-3d-options').style.display = use3D ? 'block' : 'none';
-
-            // Hide 2D-only settings in 3D mode, show 3D tip
-            document.getElementById('2d-only-settings').style.display = use3D ? 'none' : 'block';
-            document.getElementById('position-presets-section').style.display = use3D ? 'none' : 'block';
-            document.getElementById('frame-color-section').style.display = use3D ? 'block' : 'none';
-            document.getElementById('3d-tip').style.display = use3D ? 'flex' : 'none';
+            const mode = btn.dataset.type; // 2d, frame, 3d
+            setDeviceMode(mode);
+            const is3D = mode === '3d';
+            const isFrame = mode === 'frame';
+            document.getElementById('rotation-3d-options').style.display = is3D ? 'block' : 'none';
+            document.getElementById('2d-only-settings').style.display = is3D ? 'none' : 'block';
+            document.getElementById('position-presets-section').style.display = is3D ? 'none' : 'block';
+            document.getElementById('frame-color-section').style.display = is3D ? 'block' : 'none';
+            document.getElementById('3d-tip').style.display = is3D ? 'flex' : 'none';
+            const frameDeviceSection = document.getElementById('frame-device-section');
+            if (frameDeviceSection) frameDeviceSection.style.display = isFrame ? 'block' : 'none';
+            const borderToggleGroup = document.querySelector('[data-target="frame-options"]')?.closest('.control-group');
+            const frameOptions = document.getElementById('frame-options');
+            if (borderToggleGroup) borderToggleGroup.style.display = isFrame ? 'none' : '';
+            if (frameOptions && isFrame) frameOptions.style.display = 'none';
+            const cornerRadiusGroup = document.getElementById('corner-radius-group');
+            if (cornerRadiusGroup) cornerRadiusGroup.style.display = is3D ? 'none' : '';
+            updateTypeFrameGrid(getScreenshotSettings().typeFrame || 'none');
 
             if (typeof showThreeJS === 'function') {
-                showThreeJS(use3D);
+                showThreeJS(is3D);
             }
 
-            if (use3D && typeof updateScreenTexture === 'function') {
+            if (is3D && typeof updateScreenTexture === 'function') {
                 updateScreenTexture();
             }
 
@@ -6355,7 +6504,7 @@ function updateTextUI(text) {
     document.getElementById('headline-font').value = text.headlineFont;
     updateFontPickerPreview();
     document.getElementById('headline-size').value = headlineLayout.headlineSize;
-    document.getElementById('headline-color').value = text.headlineColor;
+    setHexColorInputs('headline-color', 'headline-color-hex', text.headlineColor);
     document.getElementById('headline-weight').value = text.headlineWeight;
     // Sync text style buttons
     document.querySelectorAll('#headline-style button[data-style]').forEach(btn => {
@@ -6377,7 +6526,7 @@ function updateTextUI(text) {
     document.getElementById('subheadline-text').value = subheadlineText;
     document.getElementById('subheadline-font').value = text.subheadlineFont || text.headlineFont;
     document.getElementById('subheadline-size').value = subheadlineLayout.subheadlineSize;
-    document.getElementById('subheadline-color').value = text.subheadlineColor;
+    setHexColorInputs('subheadline-color', 'subheadline-color-hex', text.subheadlineColor);
     document.getElementById('subheadline-opacity').value = text.subheadlineOpacity;
     document.getElementById('subheadline-opacity-value').textContent = formatValue(text.subheadlineOpacity) + '%';
     document.getElementById('subheadline-weight').value = text.subheadlineWeight || '400';
@@ -6512,7 +6661,7 @@ async function processDesktopImageFile(fileData) {
 
             // Update 3D texture if in 3D mode
             const ss = getScreenshotSettings();
-            if (ss.use3D && typeof updateScreenTexture === 'function') {
+            if (getDeviceMode(ss) === '3d' && typeof updateScreenTexture === 'function') {
                 updateScreenTexture();
             }
             updateCanvas();
@@ -6579,7 +6728,7 @@ async function processImageFile(file) {
 
                 // Update 3D texture if in 3D mode
                 const ss = getScreenshotSettings();
-                if (ss.use3D && typeof updateScreenTexture === 'function') {
+                if (getDeviceMode(ss) === '3d' && typeof updateScreenTexture === 'function') {
                     updateScreenTexture();
                 }
                 updateCanvas();
@@ -6632,7 +6781,17 @@ function createNewScreenshot(img, src, name, lang, deviceType) {
     }
 }
 
-let draggedScreenshotIndex = null;
+function moveScreenshot(fromIndex, toIndex) {
+    if (fromIndex < 0 || toIndex < 0 || fromIndex >= state.screenshots.length || toIndex >= state.screenshots.length) return;
+    if (fromIndex === toIndex) return;
+    const item = state.screenshots.splice(fromIndex, 1)[0];
+    state.screenshots.splice(toIndex, 0, item);
+    if (state.selectedIndex === fromIndex) state.selectedIndex = toIndex;
+    else if (fromIndex < state.selectedIndex && toIndex >= state.selectedIndex) state.selectedIndex--;
+    else if (fromIndex > state.selectedIndex && toIndex <= state.selectedIndex) state.selectedIndex++;
+    updateScreenshotList();
+    updateCanvas();
+}
 
 function updateScreenshotList() {
     screenshotList.innerHTML = '';
@@ -6667,11 +6826,7 @@ function updateScreenshotList() {
             (isTransferTarget ? ' transfer-target' : '') +
             (isTransferMode && !isTransferTarget ? ' transfer-source-option' : '');
 
-        // Enable drag and drop (disabled in transfer mode)
-        if (!isTransferMode) {
-            item.draggable = true;
-            item.dataset.index = index;
-        }
+        item.dataset.index = index;
 
         // Show different UI in transfer mode
         const buttonsHtml = isTransferMode ? '' : `
@@ -6753,13 +6908,17 @@ function updateScreenshotList() {
               </div>`
             : `<img class="screenshot-thumb" src="${thumbSrc}" alt="${screenshot.name}">`;
 
+        const canMoveUp = !isTransferMode && index > 0;
+        const canMoveDown = !isTransferMode && index < state.screenshots.length - 1;
+
         item.innerHTML = `
-            <div class="drag-handle">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                    <circle cx="9" cy="6" r="2"/><circle cx="15" cy="6" r="2"/>
-                    <circle cx="9" cy="12" r="2"/><circle cx="15" cy="12" r="2"/>
-                    <circle cx="9" cy="18" r="2"/><circle cx="15" cy="18" r="2"/>
-                </svg>
+            <div class="reorder-buttons">
+                <button class="reorder-btn" data-action="up" title="Move up" ${canMoveUp ? '' : 'disabled'}>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="18 15 12 9 6 15"/></svg>
+                </button>
+                <button class="reorder-btn" data-action="down" title="Move down" ${canMoveDown ? '' : 'disabled'}>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
             </div>
             ${thumbHtml}
             <div class="screenshot-info">
@@ -6769,100 +6928,22 @@ function updateScreenshotList() {
             ${buttonsHtml}
         `;
 
-        // Drag and drop handlers
-        item.addEventListener('dragstart', (e) => {
-            draggedScreenshotIndex = index;
-            item.classList.add('dragging');
-            e.dataTransfer.effectAllowed = 'move';
-        });
-
-        item.addEventListener('dragend', () => {
-            item.classList.remove('dragging');
-            draggedScreenshotIndex = null;
-            // Remove all drag-over states
-            document.querySelectorAll('.screenshot-item.drag-insert-after, .screenshot-item.drag-insert-before').forEach(el => {
-                el.classList.remove('drag-insert-after', 'drag-insert-before');
+        // Reorder handlers — click up / down arrows
+        if (!isTransferMode) {
+            const upBtn = item.querySelector('.reorder-btn[data-action="up"]');
+            const downBtn = item.querySelector('.reorder-btn[data-action="down"]');
+            if (upBtn) upBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (index > 0) moveScreenshot(index, index - 1);
             });
-        });
-
-        item.addEventListener('dragover', (e) => {
-            e.preventDefault();
-            e.dataTransfer.dropEffect = 'move';
-            if (draggedScreenshotIndex !== null && draggedScreenshotIndex !== index) {
-                // Determine if cursor is in top or bottom half
-                const rect = item.getBoundingClientRect();
-                const midpoint = rect.top + rect.height / 2;
-                const isAbove = e.clientY < midpoint;
-
-                // Clear all indicators first
-                document.querySelectorAll('.screenshot-item.drag-insert-after, .screenshot-item.drag-insert-before').forEach(el => {
-                    el.classList.remove('drag-insert-after', 'drag-insert-before');
-                });
-
-                // Show line on the item AFTER which the drop will occur
-                if (isAbove && index === 0) {
-                    // Dropping before the first item - show line above it
-                    item.classList.add('drag-insert-before');
-                } else if (isAbove && index > 0) {
-                    // Dropping before this item = after the previous item
-                    const items = screenshotList.querySelectorAll('.screenshot-item');
-                    const prevItem = items[index - 1];
-                    if (prevItem && !prevItem.classList.contains('dragging')) {
-                        prevItem.classList.add('drag-insert-after');
-                    }
-                } else if (!isAbove) {
-                    // Dropping after this item
-                    item.classList.add('drag-insert-after');
-                }
-            }
-        });
-
-        item.addEventListener('dragleave', () => {
-            // Don't remove here - let dragover on other items handle it
-        });
-
-        item.addEventListener('drop', (e) => {
-            e.preventDefault();
-
-            // Determine drop position based on cursor
-            const rect = item.getBoundingClientRect();
-            const midpoint = rect.top + rect.height / 2;
-            const dropAbove = e.clientY < midpoint;
-
-            document.querySelectorAll('.screenshot-item.drag-insert-after, .screenshot-item.drag-insert-before').forEach(el => {
-                el.classList.remove('drag-insert-after', 'drag-insert-before');
+            if (downBtn) downBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (index < state.screenshots.length - 1) moveScreenshot(index, index + 1);
             });
-
-            if (draggedScreenshotIndex !== null && draggedScreenshotIndex !== index) {
-                // Calculate target index based on drop position
-                let targetIndex = dropAbove ? index : index + 1;
-
-                // Adjust if dragging from before the target
-                if (draggedScreenshotIndex < targetIndex) {
-                    targetIndex--;
-                }
-
-                // Reorder screenshots
-                const draggedItem = state.screenshots[draggedScreenshotIndex];
-                state.screenshots.splice(draggedScreenshotIndex, 1);
-                state.screenshots.splice(targetIndex, 0, draggedItem);
-
-                // Update selected index to follow the selected item
-                if (state.selectedIndex === draggedScreenshotIndex) {
-                    state.selectedIndex = targetIndex;
-                } else if (draggedScreenshotIndex < state.selectedIndex && targetIndex >= state.selectedIndex) {
-                    state.selectedIndex--;
-                } else if (draggedScreenshotIndex > state.selectedIndex && targetIndex <= state.selectedIndex) {
-                    state.selectedIndex++;
-                }
-
-                updateScreenshotList();
-                updateCanvas();
-            }
-        });
+        }
 
         item.addEventListener('click', (e) => {
-            if (e.target.closest('.screenshot-menu-wrapper') || e.target.closest('.drag-handle')) {
+            if (e.target.closest('.screenshot-menu-wrapper') || e.target.closest('.reorder-buttons')) {
                 return;
             }
 
@@ -6883,7 +6964,7 @@ function updateScreenshotList() {
             updateGradientStopsUI();
             // Update 3D texture if in 3D mode
             const ss = getScreenshotSettings();
-            if (ss.use3D && typeof updateScreenTexture === 'function') {
+            if (getDeviceMode(ss) === '3d' && typeof updateScreenTexture === 'function') {
                 updateScreenTexture();
             }
             updateCanvas();
@@ -7280,8 +7361,8 @@ function exportBaseCacheKeyForShot(index) {
     if (!shot) return `missing:${index}`;
     const img = getScreenshotImage(shot);
     const imgKey = img?.src || (img ? `${img.width}x${img.height}` : 'none');
-    const use3D = shot.screenshot?.use3D ? '3d' : '2d';
-    return `${index}|${use3D}|${imgKey}|${state.outputDevice}|${shot.screenshot?.typeFrame || 'none'}`;
+    const mode = getDeviceMode(shot.screenshot);
+    return `${index}|${mode}|${imgKey}|${state.outputDevice}|${shot.screenshot?.typeFrame || 'none'}`;
 }
 
 function updateCanvas(options = {}) {
@@ -7314,20 +7395,20 @@ function updateCanvas(options = {}) {
     // Elements behind screenshot
     drawElements(ctx, dims, 'behind-screenshot');
 
-    // Draw screenshot (2D mode) or 3D phone model
+    // Draw screenshot (2D/Frame) or 3D phone model
     if (state.screenshots.length > 0) {
         const screenshot = state.screenshots[state.selectedIndex];
         const img = screenshot ? getScreenshotImage(screenshot) : null;
         const ss = getScreenshotSettings();
-        const use3D = ss.use3D || false;
-        if (use3D && img && typeof renderThreeJSToCanvas === 'function' && phoneModelLoaded) {
+        const mode = getDeviceMode(ss);
+        if (mode === '3d' && img && typeof renderThreeJSToCanvas === 'function' && phoneModelLoaded) {
             // In 3D mode, update the screen texture and render the phone model
             if (typeof updateScreenTexture === 'function') {
                 updateScreenTexture();
             }
             renderThreeJSToCanvas(canvas, dims.width, dims.height);
-        } else if (!use3D) {
-            // In 2D mode, draw the screenshot normally
+        } else if (mode === 'frame' || mode === '2d') {
+            // In 2D or Frame mode, draw the screenshot normally (Frame will add shell)
             drawScreenshot();
         }
     }
@@ -7358,7 +7439,7 @@ function updateSidePreviews() {
     const previewScale = Math.min(maxPreviewWidth / dims.width, maxPreviewHeight / dims.height);
 
     // Initialize Three.js if any screenshot uses 3D mode (needed for side previews)
-    const any3D = state.screenshots.some(s => s.screenshot?.use3D);
+    const any3D = state.screenshots.some(s => getDeviceMode(s.screenshot) === '3d');
     if (any3D && typeof showThreeJS === 'function') {
         showThreeJS(true);
 
@@ -7368,7 +7449,7 @@ function updateSidePreviews() {
                 .filter(i => i >= 0 && i < state.screenshots.length);
             adjacentIndices.forEach(i => {
                 const ss = state.screenshots[i]?.screenshot;
-                if (ss?.use3D && ss?.device3D) {
+                if (getDeviceMode(ss) === '3d' && ss?.device3D) {
                     loadCachedPhoneModel(ss.device3D);
                 }
             });
@@ -7456,7 +7537,7 @@ function slideToScreenshot(newIndex, direction) {
     [newIndex, newPrevIndex, newNextIndex].forEach(index => {
         if (index >= 0 && index < state.screenshots.length) {
             const ss = state.screenshots[index]?.screenshot;
-            if (ss?.use3D && ss?.device3D && typeof loadCachedPhoneModel === 'function') {
+            if (getDeviceMode(ss) === '3d' && ss?.device3D && typeof loadCachedPhoneModel === 'function') {
                 modelPromises.push(loadCachedPhoneModel(ss.device3D).catch(() => null));
             }
         }
@@ -7577,7 +7658,7 @@ function renderScreenshotToCanvas(index, targetCanvas, targetCtx, dims, previewS
 
     // Draw screenshot - 3D if active for this screenshot, otherwise 2D
     const settings = screenshot.screenshot;
-    const use3D = settings.use3D || false;
+    const use3D = getDeviceMode(settings) === '3d';
 
     if (img) {
         if (use3D && typeof renderThreeJSForScreenshot === 'function' && phoneModelLoaded) {
@@ -7713,99 +7794,109 @@ function drawNoiseToContext(context, dims, intensity) {
     context.restore();
 }
 
-function drawScreenshotToContext(context, dims, img, settings) {
-    if (!img) return;
+function bitmapSize(img) {
+    return {
+        w: img.naturalWidth || img.width || 0,
+        h: img.naturalHeight || img.height || 0
+    };
+}
 
-    const scale = settings.scale / 100;
-    let imgWidth = dims.width * scale;
-    let imgHeight = (img.height / img.width) * imgWidth;
+function screenshotPlacement(dims, img, settings) {
+    const src = bitmapSize(img);
+    const typeFrame = getDeviceMode(settings) === 'frame' ? getSelectedTypeFrame(settings) : null;
+    const frameSize = typeFrame ? bitmapSize(typeFrame.img) : null;
+    const geo = typeFrame
+        ? (getTypeFrameGeometry(typeFrame.img) || { x: 0, y: 0, w: frameSize.w, h: frameSize.h })
+        : null;
+    const contentW = geo ? geo.w : src.w;
+    const contentH = geo ? geo.h : src.h;
+    const box = TypeFrameLayout.screenshotLayoutBox(dims, contentW, contentH, settings);
+    const frameLayout = (typeFrame && frameSize)
+        ? TypeFrameLayout.layoutTypeFrame(box, geo, frameSize.w, frameSize.h)
+        : null;
+    return { src, box, typeFrame, geo, frameLayout };
+}
 
-    if (imgHeight > dims.height * scale) {
-        imgHeight = dims.height * scale;
-        imgWidth = (img.width / img.height) * imgHeight;
-    }
-
-    // Ensure minimum movement range so position works even at 100% scale
-    const moveX = Math.max(dims.width - imgWidth, dims.width * 0.15);
-    const moveY = Math.max(dims.height - imgHeight, dims.height * 0.15);
-    const x = (dims.width - imgWidth) / 2 + (settings.x / 100 - 0.5) * moveX;
-    const y = (dims.height - imgHeight) / 2 + (settings.y / 100 - 0.5) * moveY;
-    const centerX = x + imgWidth / 2;
-    const centerY = y + imgHeight / 2;
-
-    context.save();
-
-    // Apply transformations
+function applyDeviceTransform(context, centerX, centerY, settings) {
     context.translate(centerX, centerY);
-
-    // Apply rotation
     if (settings.rotation !== 0) {
         context.rotate(settings.rotation * Math.PI / 180);
     }
-
-    // Apply perspective (simulated with scale transform)
     if (settings.perspective !== 0) {
         context.transform(1, settings.perspective * 0.01, 0, 1, 0, 0);
     }
-
+    // Drawing uses canvas-space (x, y). Undo the origin shift or the image is
+    // offset by (centerX, centerY) while the device shell stays in place.
     context.translate(-centerX, -centerY);
+}
 
-    // Scale corner radius with image size — same formula as on-screen drawScreenshot()
-    const radius = scaledCornerRadius(settings.cornerRadius, imgWidth, imgHeight);
+function drawScreenshotToContext(context, dims, img, settings) {
+    if (!img) return;
 
-    // Draw shadow first (needs a filled shape, not clipped)
+    const { src, box, typeFrame, frameLayout } = screenshotPlacement(dims, img, settings);
+    if (!src.w || !src.h || !box.w || !box.h) return;
+
+    const dest = frameLayout ? frameLayout.cutout : box;
+    const centerX = dest.x + dest.w / 2;
+    const centerY = dest.y + dest.h / 2;
+    // Corner radius is always controlled by the slider, even for Frame mode.
+    // User can adjust the screenshot's own rounding to match the shell's cutout.
+    const radius = scaledCornerRadius(settings.cornerRadius, dest.w, dest.h);
+
+    context.save();
+    applyDeviceTransform(context, centerX, centerY, settings);
+
     if (settings.shadow && settings.shadow.enabled) {
         const shadowOpacity = settings.shadow.opacity / 100;
         context.shadowColor = hexToRgba(settings.shadow.color, shadowOpacity);
         context.shadowBlur = settings.shadow.blur;
         context.shadowOffsetX = settings.shadow.x;
         context.shadowOffsetY = settings.shadow.y;
-
-        // Draw filled rounded rect for shadow
-        context.fillStyle = '#000';
-        context.beginPath();
-        roundRect(context, x, y, imgWidth, imgHeight, radius);
-        context.fill();
-
-        // Reset shadow before drawing image
+        if (frameLayout && typeFrame) {
+            context.drawImage(
+                typeFrame.img,
+                frameLayout.frame.x, frameLayout.frame.y,
+                frameLayout.frame.w, frameLayout.frame.h
+            );
+        } else {
+            context.fillStyle = '#000';
+            context.beginPath();
+            roundRect(context, dest.x, dest.y, dest.w, dest.h, radius);
+            context.fill();
+        }
         context.shadowColor = 'transparent';
         context.shadowBlur = 0;
         context.shadowOffsetX = 0;
         context.shadowOffsetY = 0;
     }
 
-    // Clip and draw image — must use same path as preview (custom roundRect, not native)
     context.beginPath();
-    roundRect(context, x, y, imgWidth, imgHeight, radius);
+    roundRect(context, dest.x, dest.y, dest.w, dest.h, radius);
     context.clip();
-    context.drawImage(img, x, y, imgWidth, imgHeight);
-
+    if (frameLayout) {
+        const crop = TypeFrameLayout.coverSourceRect(src.w, src.h, dest.w, dest.h);
+        context.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, dest.x, dest.y, dest.w, dest.h);
+    } else {
+        context.drawImage(img, dest.x, dest.y, dest.w, dest.h);
+    }
     context.restore();
 
-    // Draw type frame (device shell PNG) if selected — screen cutout aligned to screenshot rect
-    const typeFrame = getSelectedTypeFrame(settings);
-    if (typeFrame) {
+    // Draw border for 2D mode only (Frame mode uses device shell, not border)
+    if (getDeviceMode(settings) === '2d' && settings.frame && settings.frame.enabled) {
         context.save();
-        context.translate(centerX, centerY);
-        if (settings.rotation !== 0) {
-            context.rotate(settings.rotation * Math.PI / 180);
-        }
-        if (settings.perspective !== 0) {
-            context.transform(1, settings.perspective * 0.01, 0, 1, 0, 0);
-        }
-        context.translate(-centerX, -centerY);
+        applyDeviceTransform(context, centerX, centerY, settings);
+        drawDeviceFrameToContext(context, dest.x, dest.y, dest.w, dest.h, settings);
+        context.restore();
+    }
 
-        const geo = getTypeFrameGeometry(typeFrame.img);
-        // Non-uniform scale maps the frame's transparent screen cutout exactly onto
-        // the drawn screenshot rect — position/scale sliders keep their semantics.
-        const sx = geo ? imgWidth / geo.w : imgWidth / typeFrame.img.naturalWidth;
-        const sy = geo ? imgHeight / geo.h : imgHeight / typeFrame.img.naturalHeight;
-        const fx = x + imgWidth / 2 - (geo ? (geo.x + geo.w / 2) * sx : typeFrame.img.naturalWidth * sx / 2);
-        const fy = y + imgHeight / 2 - (geo ? (geo.y + geo.h / 2) * sy : typeFrame.img.naturalHeight * sy / 2);
-        const fw = typeFrame.img.naturalWidth * sx;
-        const fh = typeFrame.img.naturalHeight * sy;
-
-        context.drawImage(typeFrame.img, fx, fy, fw, fh);
+    if (frameLayout && typeFrame) {
+        context.save();
+        applyDeviceTransform(context, centerX, centerY, settings);
+        context.drawImage(
+            typeFrame.img,
+            frameLayout.frame.x, frameLayout.frame.y,
+            frameLayout.frame.w, frameLayout.frame.h
+        );
         context.restore();
     }
 }
@@ -8327,6 +8418,25 @@ function wrapText(ctx, text, maxWidth) {
     return lines;
 }
 
+function setHexColorInputs(colorId, hexId, value) {
+    const hex = normalizeHexColor(value) || '#000000';
+    const colorEl = document.getElementById(colorId);
+    const hexEl = document.getElementById(hexId);
+    if (colorEl) colorEl.value = hex;
+    if (hexEl) hexEl.value = hex;
+}
+
+function normalizeHexColor(value) {
+    if (typeof value !== 'string') return null;
+    let hex = value.trim();
+    if (hex.charAt(0) !== '#') hex = '#' + hex;
+    if (/^#[0-9A-Fa-f]{3}$/.test(hex)) {
+        hex = '#' + hex[1] + hex[1] + hex[2] + hex[2] + hex[3] + hex[3];
+    }
+    if (!/^#[0-9A-Fa-f]{6}$/.test(hex)) return null;
+    return hex.toLowerCase();
+}
+
 function hexToRgba(hex, alpha) {
     const r = parseInt(hex.slice(1, 3), 16);
     const g = parseInt(hex.slice(3, 5), 16);
@@ -8478,7 +8588,7 @@ async function captureExportPng(index, lang, opts = {}) {
     if (!shot) throw new Error(`No screenshot at index ${index}`);
 
     const dims = getCanvasDimensions();
-    const use3D = !!(shot.screenshot && shot.screenshot.use3D);
+    const use3D = !!(shot.screenshot && getDeviceMode(shot.screenshot) === '3d');
     const wantOpaque = state.exportPngOpaque !== false;
 
     // Paint onto opaque canvas when ASC-safe — skips a full-res flatten blit.
