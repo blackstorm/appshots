@@ -7933,7 +7933,7 @@ function drawTextToContext(context, dims, txt) {
 
     if (!headline && !subheadline) return;
 
-    const padding = dims.width * 0.08;
+    const textMaxWidth = TypeFrameLayout.textBlockMaxWidth(dims.width);
     const textY = layoutSettings.position === 'top'
         ? dims.height * (layoutSettings.offsetY / 100)
         : dims.height * (1 - layoutSettings.offsetY / 100);
@@ -7949,7 +7949,7 @@ function drawTextToContext(context, dims, txt) {
         context.font = `${fontStyle} ${txt.headlineWeight} ${headlineLayout.headlineSize}px ${txt.headlineFont}`;
         context.fillStyle = txt.headlineColor;
 
-        const lines = wrapText(context, headline, dims.width - padding * 2);
+        const lines = wrapText(context, headline, textMaxWidth);
         const lineHeight = headlineLayout.headlineSize * (layoutSettings.lineHeight / 100);
 
         // For bottom positioning, offset currentY so lines draw correctly
@@ -8006,7 +8006,7 @@ function drawTextToContext(context, dims, txt) {
         context.font = `${subFontStyle} ${subWeight} ${subheadlineLayout.subheadlineSize}px ${txt.subheadlineFont || txt.headlineFont}`;
         context.fillStyle = hexToRgba(txt.subheadlineColor, txt.subheadlineOpacity / 100);
 
-        const lines = wrapText(context, subheadline, dims.width - padding * 2);
+        const lines = wrapText(context, subheadline, textMaxWidth);
         const subLineHeight = subheadlineLayout.subheadlineSize * (subheadlineLayout.subheadlineLineHeight / 100);
 
         // Subheadline starts after headline with gap determined by headline lineHeight,
@@ -8385,37 +8385,7 @@ function roundRect(ctx, x, y, width, height, radius) {
 }
 
 function wrapText(ctx, text, maxWidth) {
-    const lines = [];
-    const rawLines = String(text).split(/\r?\n/);
-
-    rawLines.forEach((rawLine) => {
-        if (rawLine === '') {
-            lines.push('');
-            return;
-        }
-
-        const words = rawLine.split(' ');
-        let currentLine = '';
-
-        words.forEach(word => {
-            const testLine = currentLine + (currentLine ? ' ' : '') + word;
-            const metrics = ctx.measureText(testLine);
-
-            if (metrics.width > maxWidth && currentLine) {
-                lines.push(currentLine);
-                currentLine = word;
-            } else {
-                currentLine = testLine;
-            }
-        });
-
-        if (currentLine) {
-            lines.push(currentLine);
-        }
-
-    });
-
-    return lines;
+    return TypeFrameLayout.wrapLines((s) => ctx.measureText(s).width, text, maxWidth);
 }
 
 function setHexColorInputs(colorId, hexId, value) {

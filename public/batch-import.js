@@ -3,7 +3,7 @@
 // Device size folders (5.5 / 6.9 / …) are optional path noise only — never a match key.
 //
 // Matcher version (shown in plan UI so you can confirm the app loaded this file):
-const BATCH_IMPORT_MATCHER_VERSION = '2026-07-20-tauri-folder';
+const BATCH_IMPORT_MATCHER_VERSION = '2026-08-23-cap-to-project-slots';
 
 function isTauriRuntime() {
     return Boolean(window.__TAURI__?.dialog?.open && window.__TAURI__?.fs);
@@ -127,16 +127,31 @@ function findProjectSlotByStem(stem) {
     return -1;
 }
 
+function projectSlotCount() {
+    return (typeof state !== 'undefined' && Array.isArray(state.screenshots))
+        ? state.screenshots.length
+        : 0;
+}
+
+/** Create new screenshot slots from import only when the project has none yet. */
+function shouldCreateMissingSlots() {
+    return projectSlotCount() === 0;
+}
+
 /**
  * Assign each unique filename stem a slot index.
  * 1) Prefer existing project screenshots with the same name
- * 2) Remaining stems: numeric order in filename if present, else natural sort of name
- * No product-specific page lists.
+ * 2) Remaining stems: unused existing slots (numeric / natural order)
+ * 3) If the project already has slots, extra stems are skipped — Appshots is
+ *    the source of truth; import never grows the list.
+ * Empty projects (0 slots) still assign indices 0..n-1 so first import can fill.
  */
 function assignStemIndices(stems) {
     const unique = [...new Set(stems.map(imageStem).filter(Boolean))];
     const stemToIndex = {};
     const used = new Set();
+    const skippedStems = [];
+    const slotCap = projectSlotCount() > 0 ? projectSlotCount() : null;
 
     unique.forEach((stem) => {
         const existing = findProjectSlotByStem(stem);
@@ -159,12 +174,16 @@ function assignStemIndices(stems) {
     let next = 0;
     remaining.forEach((stem) => {
         while (used.has(next)) next++;
+        if (slotCap != null && next >= slotCap) {
+            skippedStems.push(stem);
+            return;
+        }
         stemToIndex[stem] = next;
         used.add(next);
         next++;
     });
 
-    return stemToIndex;
+    return { stemToIndex, skippedStems };
 }
 
 /**
@@ -503,6 +522,7 @@ function parseScreenshotFolderFiles(fileList) {
             matched: [],
             missing: projectLanguages.slice(),
             ignoredFolderLangs: [],
+            skippedStems: [],
             warnings: ['No image files found in the selected folder.']
         };
     }
@@ -544,10 +564,15 @@ function parseScreenshotFolderFiles(fileList) {
     }
 
     // Pass 2: same filename stem → same index (cross-language)
-    const stemToIndex = assignStemIndices(collected.map((c) => c.stem));
+    const { stemToIndex, skippedStems } = assignStemIndices(collected.map((c) => c.stem));
     const stemOrder = Object.entries(stemToIndex)
         .sort((a, b) => a[1] - b[1])
         .map(([stem]) => stem);
+    if (skippedStems.length) {
+        warnings.push(
+            `Ignored extra file(s) not in the project: ${skippedStems.join(', ')}.`
+        );
+    }
 
     const byLang = {};
     const duplicateKeys = new Set();
@@ -611,6 +636,7 @@ function parseScreenshotFolderFiles(fileList) {
         missing,
         ignoredFolderLangs,
         seenFolderLangs: [...seenFolderLangs],
+        skippedStems,
         matcherVersion: BATCH_IMPORT_MATCHER_VERSION,
         warnings
     };
@@ -694,6 +720,14 @@ function parseCopyImportFiles(fileContents) {
     const matched = projectLanguages.filter((pl) => locales[pl]);
     const missing = projectLanguages.filter((pl) => !locales[pl]);
     const ignoredLocales = [...seenSourceLocales].filter((token) => !matchToProjectLanguage(token));
+    const ignoredPages = (projectSlotCount() > 0)
+        ? pageOrder.filter((pageId) => findProjectSlotByStem(pageId) < 0)
+        : [];
+    if (ignoredPages.length) {
+        warnings.push(
+            `Ignored extra page key(s) not in the project: ${ignoredPages.join(', ')}.`
+        );
+    }
     const equivGroups = findEquivalentProjectLanguageGroups();
 
     if (equivGroups.length) {
@@ -720,6 +754,7 @@ function parseCopyImportFiles(fileContents) {
         matched,
         missing,
         ignoredLocales,
+        ignoredPages,
         matcherVersion: BATCH_IMPORT_MATCHER_VERSION,
         warnings
     };
@@ -787,7 +822,7 @@ function ensureScreenshotSlotsFromPlan(byLang) {
  * Does not add new project languages. Slots are aligned by filename stem.
  */
 async function applyBatchScreenshots(byLang, options = {}) {
-    const { replaceExisting = true, createMissingSlots = true } = options;
+    const { replaceExisting = true, createMissingSlots = shouldCreateMissingSlots() } = options;
 
     if (createMissingSlots) {
         ensureScreenshotSlotsFromPlan(byLang);
@@ -825,7 +860,7 @@ async function applyBatchScreenshots(byLang, options = {}) {
  * Does not use a hardcoded page list or positional order alone.
  */
 function applyBatchCopy(localesMap, pageOrder, options = {}) {
-    const { enableText = true, createMissingSlots = true } = options;
+    const { enableText = true, createMissingSlots = shouldCreateMissingSlots() } = options;
     if (!pageOrder || !pageOrder.length) {
         const first = Object.values(localesMap)[0];
         pageOrder = first ? Object.keys(first.pages) : [];
@@ -841,7 +876,7 @@ function applyBatchCopy(localesMap, pageOrder, options = {}) {
     }
 
     let applied = 0;
-    let unmatched = 0;
+    const unmatchedPages = new Set();
     for (const [lang, pack] of Object.entries(localesMap)) {
         if (!getProjectLanguages().includes(lang) && !matchToProjectLanguage(lang)) continue;
         pageOrder.forEach((pageId) => {
@@ -849,7 +884,7 @@ function applyBatchCopy(localesMap, pageOrder, options = {}) {
             if (!entry) return;
             const index = findProjectSlotByStem(pageId);
             if (index < 0) {
-                unmatched++;
+                unmatchedPages.add(pageId);
                 return;
             }
             const shot = state.screenshots[index];
@@ -878,7 +913,7 @@ function applyBatchCopy(localesMap, pageOrder, options = {}) {
     if (typeof updateLanguageMenu === 'function') updateLanguageMenu();
     if (typeof updateCanvas === 'function') updateCanvas();
     if (typeof saveState === 'function') saveState();
-    return { applied, unmatched };
+    return { applied, unmatched: unmatchedPages.size, unmatchedPages: [...unmatchedPages] };
 }
 
 function showBatchImportModal() {
@@ -1059,6 +1094,9 @@ async function onBatchScreenshotsFolderSelected(fileList) {
     if (plan.ignoredFolderLangs.length) {
         html += `<p class="batch-import-hint">Folder langs ignored (not in project): ${plan.ignoredFolderLangs.join(', ')}</p>`;
     }
+    if (plan.skippedStems && plan.skippedStems.length) {
+        html += `<p class="batch-import-hint">Extra files ignored (not in project): ${plan.skippedStems.map((s) => `<code>${escapeHtml(s)}</code>`).join(', ')}</p>`;
+    }
     html += `<p>Images mapped: <strong>${total}</strong></p>`;
     plan.matched.forEach((l) => {
         const list = plan.byLang[l];
@@ -1118,6 +1156,9 @@ async function onBatchCopyFilesSelected(fileList) {
     if (plan.ignoredLocales.length) {
         html += `<p class="batch-import-hint">YAML locales ignored (not in project): ${plan.ignoredLocales.join(', ')}</p>`;
     }
+    if (plan.ignoredPages && plan.ignoredPages.length) {
+        html += `<p class="batch-import-hint">Extra page keys ignored (not in project): ${plan.ignoredPages.map((p) => `<code>${escapeHtml(p)}</code>`).join(', ')}</p>`;
+    }
     html += `<p>Pages: ${(plan.pageOrder || []).map((p) => `<code>${p}</code>`).join(', ') || '—'}</p>`;
     if (plan.warnings.length) {
         html += `<p class="batch-warn">${plan.warnings.map((w) => escapeHtml(w)).join('<br>')}</p>`;
@@ -1175,10 +1216,10 @@ async function applyBatchImportPlans() {
         copy.matched.forEach((l) => {
             filtered[l] = copy.locales[l];
         });
-        const { applied, unmatched } = applyBatchCopy(filtered, copy.pageOrder);
+        const { applied, unmatched, unmatchedPages } = applyBatchCopy(filtered, copy.pageOrder);
         msg += `Applied ${applied} title/subtitle fields for ${copy.matched.length} language(s): ${copy.matched.join(', ')} (matched by page name ↔ screenshot name).\n`;
         if (unmatched) {
-            msg += `Note: ${unmatched} page key(s) had no screenshot with the same name.\n`;
+            msg += `Ignored ${unmatched} extra page key(s) not in the project: ${(unmatchedPages || []).join(', ')}.\n`;
         }
     } else if (copy) {
         msg += 'Copy: no project languages matched YAML files.\n';

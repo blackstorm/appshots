@@ -57,6 +57,7 @@ A free, open-source tool for creating beautiful App Store screenshots with custo
   - Title YAML page keys match screenshot **names** the same way
   - Equivalent codes fan out when both are in the project (e.g. `ru` ≈ `ru-RU`, `pt` ≈ `pt-BR`) so one source file fills every matching language
   - Plan panel shows matched / missing / ignored locales before Apply
+  - **Project slots win**: if the project already has N screenshots, extra import files or YAML page keys (e.g. a removed `home-overview-expanded`) are ignored — they do not create a blank slot
 
 ### Project Management
 - **Multiple Projects**: Create, rename, and delete projects
@@ -109,7 +110,7 @@ pages:
     subtitle: "See what matters"
 ```
 
-Page keys should match screenshot names (`home` ↔ `home.png`). Select the YAML folder (or multi-select locale files), review the plan, then **Apply**.
+Page keys should match screenshot names (`home` ↔ `home.png`). Select the YAML folder (or multi-select locale files), review the plan, then **Apply**. Extra YAML pages or image files beyond the project’s current screenshot list are skipped.
 
 ## Export notes
 

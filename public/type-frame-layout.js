@@ -84,9 +84,55 @@
         };
     }
 
+    /**
+     * Side inset for headline/subheadline wrapping, as a fraction of canvas width.
+     * 0.08 (16% total) left Latin lines looking empty: greedy wrap breaks before
+     * a long last word, so the first line only used ~63% while 8% sat unused
+     * on each side. 0.03 still clears the canvas edge.
+     */
+    const TEXT_WRAP_SIDE_INSET = 0.03;
+
+    function textBlockMaxWidth(canvasWidth) {
+        const w = Number(canvasWidth) || 0;
+        return Math.max(0, w * (1 - 2 * TEXT_WRAP_SIDE_INSET));
+    }
+
+    function wrapLines(measureWidth, text, maxWidth) {
+        const lines = [];
+        const rawLines = String(text).split(/\r?\n/);
+        const measure = typeof measureWidth === 'function' ? measureWidth : () => 0;
+
+        rawLines.forEach((rawLine) => {
+            if (rawLine === '') {
+                lines.push('');
+                return;
+            }
+
+            const words = rawLine.split(' ');
+            let currentLine = '';
+
+            words.forEach((word) => {
+                const testLine = currentLine + (currentLine ? ' ' : '') + word;
+                if (measure(testLine) > maxWidth && currentLine) {
+                    lines.push(currentLine);
+                    currentLine = word;
+                } else {
+                    currentLine = testLine;
+                }
+            });
+
+            if (currentLine) lines.push(currentLine);
+        });
+
+        return lines;
+    }
+
     global.TypeFrameLayout = {
         screenshotLayoutBox,
         layoutTypeFrame,
-        coverSourceRect
+        coverSourceRect,
+        TEXT_WRAP_SIDE_INSET,
+        textBlockMaxWidth,
+        wrapLines
     };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -9,7 +9,14 @@ const root = dirname(fileURLToPath(import.meta.url));
 const code = readFileSync(join(root, '../public/type-frame-layout.js'), 'utf8');
 const context = vm.createContext({});
 vm.runInContext(code, context);
-const { screenshotLayoutBox, layoutTypeFrame, coverSourceRect } = context.TypeFrameLayout;
+const {
+    screenshotLayoutBox,
+    layoutTypeFrame,
+    coverSourceRect,
+    TEXT_WRAP_SIDE_INSET,
+    textBlockMaxWidth,
+    wrapLines
+} = context.TypeFrameLayout;
 
 const EPS = 1e-9;
 
@@ -92,4 +99,26 @@ test('wide box still yields a uniform shell (no per-axis scale)', () => {
     almostEqual(laid.frame.w / FRAME_17_PRO.w, laid.frame.h / FRAME_17_PRO.h);
     assert.ok(laid.cutout.w <= wideBox.w + EPS);
     assert.ok(laid.cutout.h <= wideBox.h + EPS);
+});
+
+test('text wrap inset leaves most of the canvas usable', () => {
+    almostEqual(TEXT_WRAP_SIDE_INSET, 0.03);
+    almostEqual(textBlockMaxWidth(1320), 1320 * 0.94);
+});
+
+test('Latin subtitle stays one line at the marketing wrap width', () => {
+    const sentence = 'Le cose importanti non si dimenticano';
+    const pxPerChar = 33.4;
+    const measure = (s) => s.length * pxPerChar;
+    const maxWidth = textBlockMaxWidth(1320);
+    const lines = wrapLines(measure, sentence, maxWidth);
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0], sentence);
+});
+
+test('wrapLines still breaks when a line exceeds maxWidth', () => {
+    const measure = (s) => s.length * 10;
+    const lines = wrapLines(measure, 'Le cose importanti non si dimenticano', 200);
+    assert.ok(lines.length > 1);
+    assert.equal(lines.join(' '), 'Le cose importanti non si dimenticano');
 });
