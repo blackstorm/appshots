@@ -41,6 +41,7 @@ A free, open-source tool for creating beautiful App Store screenshots with custo
 - **Text Styling**: Font weight, italic, underline, strikethrough options
 - **Positioning**: Top, center, or bottom placement with offset control
 - **Line Height**: Adjustable spacing for multi-line text
+- **Auto-Fit to Device**: Headline/subheadline shrink uniformly until the text block clears the device top edge (recomputed per export size, since font sizes are absolute px); copy that already fits renders pixel-identical, and copy that cannot fit even at minimum scale logs a console warning instead of silently clipping
 
 ### Multi-Language Support
 - **Multiple Languages**: Add translations for any language

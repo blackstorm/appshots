@@ -127,12 +127,104 @@
         return lines;
     }
 
+    /**
+     * Vertical breathing room between the marketing text block and the device
+     * top edge, as a fraction of canvas height.
+     */
+    const TEXT_DEVICE_GAP_RATIO = 0.015;
+
+    /**
+     * Shrink-to-fit for the marketing text block (headline + subheadline) that
+     * sits above the device mockup. Wraps at `maxWidth`, then uniformly scales
+     * both font sizes down until the block's visual bottom clears
+     * `availableHeight` and the widest line fits `maxWidth`. Never scales up.
+     *
+     * `measureHeadline(text, fontSize)` / `measureSubheadline(text, fontSize)`
+     * return pixel widths — inject canvas measureText so this stays DOM-free.
+     *
+     * The height math mirrors drawTextToContext (top baseline): the
+     * subheadline starts a full headline line-height after the first headline
+     * line; without a subheadline the block ends at the last glyph line.
+     * `subPaddingTop` is canvas-relative spacing and is NOT scaled.
+     *
+     * Returns { scale, headlineLines, subLines, blockHeight, fits }.
+     * `fits: false` means even `minScale` overflows — surface that as a
+     * warning instead of silently clipping.
+     */
+    function fitTextBlock({
+        measureHeadline,
+        measureSubheadline,
+        headline = '',
+        subheadline = '',
+        maxWidth,
+        availableHeight,
+        baseHeadlineSize,
+        baseSubSize,
+        headlineLineHeightRatio = 1.1,
+        subLineHeightRatio = 1.4,
+        subPaddingTop = 0,
+        minScale = 0.6,
+        maxIterations = 24
+    }) {
+        const hasHeadline = String(headline).length > 0;
+        const hasSub = String(subheadline).length > 0;
+        if (!hasHeadline && !hasSub) {
+            return { scale: 1, headlineLines: [], subLines: [], blockHeight: 0, fits: true };
+        }
+
+        const safeMaxWidth = Math.max(Number(maxWidth) || 0, 1);
+        const safeAvailable = Math.max(Number(availableHeight) || 0, 1);
+        const wrapAt = (measure, size, text) =>
+            wrapLines((line) => measure(line, size), text, safeMaxWidth);
+
+        let scale = 1;
+        let last = null;
+        for (let i = 0; i < maxIterations; i++) {
+            const headSize = baseHeadlineSize * scale;
+            const subSize = baseSubSize * scale;
+            const headLines = hasHeadline ? wrapAt(measureHeadline, headSize, headline) : [];
+            const subLines = hasSub ? wrapAt(measureSubheadline, subSize, subheadline) : [];
+
+            const headLineHeight = headSize * headlineLineHeightRatio;
+            const subLineHeight = subSize * subLineHeightRatio;
+
+            let blockHeight = 0;
+            if (hasHeadline) {
+                blockHeight += headLines.length * headLineHeight;
+                if (!hasSub) blockHeight -= headLineHeight - headSize;
+            }
+            if (hasSub) {
+                blockHeight += subPaddingTop + (subLines.length - 1) * subLineHeight + subSize;
+            }
+
+            let widest = 0;
+            headLines.forEach((line) => { widest = Math.max(widest, measureHeadline(line, headSize)); });
+            subLines.forEach((line) => { widest = Math.max(widest, measureSubheadline(line, subSize)); });
+
+            last = {
+                scale,
+                headlineLines: headLines,
+                subLines: subLines,
+                blockHeight,
+                fits: blockHeight <= safeAvailable && widest <= safeMaxWidth
+            };
+            if (last.fits) return last;
+            if (scale <= minScale) return { ...last, scale: minScale };
+
+            const shrink = Math.max(blockHeight / safeAvailable, widest / safeMaxWidth, 1.02);
+            scale = Math.max(minScale, (scale / shrink) * 0.995);
+        }
+        return last;
+    }
+
     global.TypeFrameLayout = {
         screenshotLayoutBox,
         layoutTypeFrame,
         coverSourceRect,
         TEXT_WRAP_SIDE_INSET,
         textBlockMaxWidth,
-        wrapLines
+        wrapLines,
+        TEXT_DEVICE_GAP_RATIO,
+        fitTextBlock
     };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

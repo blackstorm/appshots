@@ -7321,6 +7321,8 @@ const _exportSurface = { canvas: null, ctx: null };
 const _opaqueSurface = { canvas: null, ctx: null };
 const _baseSurface = { canvas: null, ctx: null };
 let _exportBaseCacheKey = null;
+/** Device top edge captured with the cached base — reused by the text-only pass. */
+let _exportBasePlacement = null;
 
 function ensureOffscreenSurface(surface, dims, { alpha, onResize } = {}) {
     if (!surface.canvas) {
@@ -7351,6 +7353,7 @@ function getExportBaseCanvas(dims) {
         alpha: true,
         onResize: () => {
             _exportBaseCacheKey = null;
+            _exportBasePlacement = null;
         },
     });
 }
@@ -7396,6 +7399,7 @@ function updateCanvas(options = {}) {
     drawElements(ctx, dims, 'behind-screenshot');
 
     // Draw screenshot (2D/Frame) or 3D phone model
+    let deviceTop = null;
     if (state.screenshots.length > 0) {
         const screenshot = state.screenshots[state.selectedIndex];
         const img = screenshot ? getScreenshotImage(screenshot) : null;
@@ -7409,7 +7413,7 @@ function updateCanvas(options = {}) {
             renderThreeJSToCanvas(canvas, dims.width, dims.height);
         } else if (mode === 'frame' || mode === '2d') {
             // In 2D or Frame mode, draw the screenshot normally (Frame will add shell)
-            drawScreenshot();
+            deviceTop = drawScreenshot() ?? null;
         }
     }
 
@@ -7420,7 +7424,7 @@ function updateCanvas(options = {}) {
     drawPopouts(ctx, dims);
 
     // Draw text
-    drawText();
+    drawText(deviceTop);
 
     // Elements above text
     drawElements(ctx, dims, 'above-text');
@@ -7659,6 +7663,7 @@ function renderScreenshotToCanvas(index, targetCanvas, targetCtx, dims, previewS
     // Draw screenshot - 3D if active for this screenshot, otherwise 2D
     const settings = screenshot.screenshot;
     const use3D = getDeviceMode(settings) === '3d';
+    let deviceTop = null;
 
     if (img) {
         if (use3D && typeof renderThreeJSForScreenshot === 'function' && phoneModelLoaded) {
@@ -7666,7 +7671,7 @@ function renderScreenshotToCanvas(index, targetCanvas, targetCtx, dims, previewS
             renderThreeJSForScreenshot(targetCanvas, dims.width, dims.height, index);
         } else {
             // Draw 2D screenshot using localized image
-            drawScreenshotToContext(targetCtx, dims, img, settings);
+            deviceTop = drawScreenshotToContext(targetCtx, dims, img, settings) ?? null;
         }
     }
 
@@ -7680,9 +7685,11 @@ function renderScreenshotToCanvas(index, targetCanvas, targetCtx, dims, previewS
     // Draw text (+ layers above text) unless caller composites them later
     if (!skipText) {
         const txt = screenshot.text;
-        drawTextToContext(targetCtx, dims, txt);
+        drawTextToContext(targetCtx, dims, txt, deviceTop);
         drawElementsToContext(targetCtx, dims, elements, 'above-text');
     }
+
+    return deviceTop;
 }
 
 function drawBackgroundToContext(context, dims, bg) {
@@ -7831,10 +7838,10 @@ function applyDeviceTransform(context, centerX, centerY, settings) {
 }
 
 function drawScreenshotToContext(context, dims, img, settings) {
-    if (!img) return;
+    if (!img) return null;
 
     const { src, box, typeFrame, frameLayout } = screenshotPlacement(dims, img, settings);
-    if (!src.w || !src.h || !box.w || !box.h) return;
+    if (!src.w || !src.h || !box.w || !box.h) return null;
 
     const dest = frameLayout ? frameLayout.cutout : box;
     const centerX = dest.x + dest.w / 2;
@@ -7899,6 +7906,25 @@ function drawScreenshotToContext(context, dims, img, settings) {
         );
         context.restore();
     }
+
+    return transformedTopY(dest, settings);
+}
+
+/**
+ * Conservative canvas-space top edge of a (possibly rotated/skewed) device
+ * rect — the lower bound for the marketing text block above it. Without
+ * rotation/perspective this is simply the rect's own top.
+ */
+function transformedTopY(dest, settings) {
+    const rotation = Math.abs(Number(settings && settings.rotation) || 0) * Math.PI / 180;
+    const skew = Math.abs(Number(settings && settings.perspective) || 0) * 0.01;
+    if (!rotation && !skew) return dest.y;
+
+    const centerY = dest.y + dest.h / 2;
+    const halfW = dest.w / 2;
+    const halfH = dest.h / 2;
+    const extent = halfH * Math.cos(rotation) + halfW * Math.sin(rotation) + skew * halfW;
+    return centerY - extent;
 }
 
 function drawDeviceFrameToContext(context, x, y, width, height, settings) {
@@ -7916,7 +7942,52 @@ function drawDeviceFrameToContext(context, x, y, width, height, settings) {
     context.globalAlpha = 1;
 }
 
-function drawTextToContext(context, dims, txt) {
+/**
+ * Shrink the marketing text block so it clears the device mockup below it.
+ * Preview and export both pass `deviceTop` (canvas-space device top edge);
+ * callers without geometry (3D mode) keep the legacy unscaled layout.
+ */
+function fitMarketingTextBlock(context, dims, txt, info) {
+    const {
+        headline, subheadline, textY, deviceTop,
+        layoutSettings, headlineLayout, subheadlineLayout, textMaxWidth
+    } = info;
+    const headFontCss = (px) =>
+        `${txt.headlineItalic ? 'italic' : 'normal'} ${txt.headlineWeight} ${px}px ${txt.headlineFont}`;
+    const subFontCss = (px) =>
+        `${txt.subheadlineItalic ? 'italic' : 'normal'} ${txt.subheadlineWeight || '400'} ${px}px ${txt.subheadlineFont || txt.headlineFont}`;
+    const gap = dims.height * TypeFrameLayout.TEXT_DEVICE_GAP_RATIO;
+    const availableHeight = layoutSettings.position === 'top'
+        ? deviceTop - gap - textY
+        : textY - gap;
+    const fit = TypeFrameLayout.fitTextBlock({
+        measureHeadline: (s, px) => {
+            context.font = headFontCss(px);
+            return context.measureText(s).width;
+        },
+        measureSubheadline: (s, px) => {
+            context.font = subFontCss(px);
+            return context.measureText(s).width;
+        },
+        headline,
+        subheadline,
+        maxWidth: textMaxWidth,
+        availableHeight,
+        baseHeadlineSize: headlineLayout.headlineSize,
+        baseSubSize: subheadlineLayout.subheadlineSize,
+        headlineLineHeightRatio: layoutSettings.lineHeight / 100,
+        subLineHeightRatio: subheadlineLayout.subheadlineLineHeight / 100,
+        subPaddingTop: dims.height * (subheadlineLayout.subheadlinePaddingTop / 100)
+    });
+    if (!fit.fits) {
+        const lang = getTextLayoutLanguage(txt);
+        console.warn(`[appshots] text overflows device zone even at min scale ` +
+            `(lang=${lang} scale=${fit.scale.toFixed(2)}) — shorten the copy`);
+    }
+    return fit;
+}
+
+function drawTextToContext(context, dims, txt, deviceTop = null) {
     // Check enabled states (default headline to true for backwards compatibility)
     const headlineEnabled = txt.headlineEnabled !== false;
     const subheadlineEnabled = txt.subheadlineEnabled || false;
@@ -7943,14 +8014,31 @@ function drawTextToContext(context, dims, txt) {
 
     let currentY = textY;
 
+    // Shrink-to-fit against the device zone; a no-op (scale 1) when the copy
+    // already fits, so layouts that fit today render pixel-identical.
+    const fit = deviceTop != null
+        ? fitMarketingTextBlock(context, dims, txt, {
+            headline,
+            subheadline,
+            textY,
+            deviceTop,
+            layoutSettings,
+            headlineLayout,
+            subheadlineLayout,
+            textMaxWidth
+          })
+        : null;
+    const fitScale = fit ? fit.scale : 1;
+
     // Draw headline
     if (headline) {
         const fontStyle = txt.headlineItalic ? 'italic' : 'normal';
-        context.font = `${fontStyle} ${txt.headlineWeight} ${headlineLayout.headlineSize}px ${txt.headlineFont}`;
+        const headlineSize = headlineLayout.headlineSize * fitScale;
+        context.font = `${fontStyle} ${txt.headlineWeight} ${headlineSize}px ${txt.headlineFont}`;
         context.fillStyle = txt.headlineColor;
 
-        const lines = wrapText(context, headline, textMaxWidth);
-        const lineHeight = headlineLayout.headlineSize * (layoutSettings.lineHeight / 100);
+        const lines = fit ? fit.headlineLines : wrapText(context, headline, textMaxWidth);
+        const lineHeight = headlineSize * (layoutSettings.lineHeight / 100);
 
         // For bottom positioning, offset currentY so lines draw correctly
         if (layoutSettings.position === 'bottom') {
@@ -7965,7 +8053,7 @@ function drawTextToContext(context, dims, txt) {
 
             // Calculate text metrics for decorations
             const textWidth = context.measureText(line).width;
-            const fontSize = headlineLayout.headlineSize;
+            const fontSize = headlineSize;
             const lineThickness = Math.max(2, fontSize * 0.05);
             const x = dims.width / 2 - textWidth / 2;
 
@@ -7989,10 +8077,10 @@ function drawTextToContext(context, dims, txt) {
         // Track where subheadline should start (below the bottom edge of headline)
         // The gap between headline and subheadline should be (lineHeight - fontSize)
         // This is the "extra" spacing beyond the text itself
-        const gap = lineHeight - headlineLayout.headlineSize;
+        const gap = lineHeight - headlineSize;
         if (layoutSettings.position === 'top') {
             // For top: lastLineY is top of last line, add fontSize to get bottom, then add gap
-            currentY = lastLineY + headlineLayout.headlineSize + gap;
+            currentY = lastLineY + headlineSize + gap;
         } else {
             // For bottom: lastLineY is already the bottom of last line, just add gap
             currentY = lastLineY + gap;
@@ -8003,11 +8091,12 @@ function drawTextToContext(context, dims, txt) {
     if (subheadline) {
         const subFontStyle = txt.subheadlineItalic ? 'italic' : 'normal';
         const subWeight = txt.subheadlineWeight || '400';
-        context.font = `${subFontStyle} ${subWeight} ${subheadlineLayout.subheadlineSize}px ${txt.subheadlineFont || txt.headlineFont}`;
+        const subheadlineSize = subheadlineLayout.subheadlineSize * fitScale;
+        context.font = `${subFontStyle} ${subWeight} ${subheadlineSize}px ${txt.subheadlineFont || txt.headlineFont}`;
         context.fillStyle = hexToRgba(txt.subheadlineColor, txt.subheadlineOpacity / 100);
 
-        const lines = wrapText(context, subheadline, textMaxWidth);
-        const subLineHeight = subheadlineLayout.subheadlineSize * (subheadlineLayout.subheadlineLineHeight / 100);
+        const lines = fit ? fit.subLines : wrapText(context, subheadline, textMaxWidth);
+        const subLineHeight = subheadlineSize * (subheadlineLayout.subheadlineLineHeight / 100);
 
         // Subheadline starts after headline with gap determined by headline lineHeight,
         // plus the user-adjustable padding top
@@ -8023,7 +8112,7 @@ function drawTextToContext(context, dims, txt) {
 
             // Calculate text metrics for decorations
             const textWidth = context.measureText(line).width;
-            const fontSize = subheadlineLayout.subheadlineSize;
+            const fontSize = subheadlineSize;
             const lineThickness = Math.max(2, fontSize * 0.05);
             const x = dims.width / 2 - textWidth / 2;
 
@@ -8331,16 +8420,16 @@ function drawBackground() {
 
 function drawScreenshot() {
     const screenshot = state.screenshots[state.selectedIndex];
-    if (!screenshot) return;
+    if (!screenshot) return null;
     const img = getScreenshotImage(screenshot);
-    if (!img) return;
-    drawScreenshotToContext(ctx, getCanvasDimensions(), img, getScreenshotSettings());
+    if (!img) return null;
+    return drawScreenshotToContext(ctx, getCanvasDimensions(), img, getScreenshotSettings());
 }
 
 
 
-function drawText() {
-    drawTextToContext(ctx, getCanvasDimensions(), getTextSettings());
+function drawText(deviceTop = null) {
+    drawTextToContext(ctx, getCanvasDimensions(), getTextSettings(), deviceTop);
 }
 
 function drawNoise() {
@@ -8578,14 +8667,14 @@ async function captureExportPng(index, lang, opts = {}) {
             const cacheKey = exportBaseCacheKeyForShot(index);
             const base = getExportBaseCanvas(dims);
             if (_exportBaseCacheKey !== cacheKey) {
-                renderScreenshotToCanvas(index, base.canvas, base.ctx, dims, 1, {
+                _exportBasePlacement = renderScreenshotToCanvas(index, base.canvas, base.ctx, dims, 1, {
                     skipText: true,
                     skipStyle: true,
-                });
+                }) ?? null;
                 _exportBaseCacheKey = cacheKey;
             }
             ectx.drawImage(base.canvas, 0, 0);
-            drawTextToContext(ectx, dims, shot.text);
+            drawTextToContext(ectx, dims, shot.text, _exportBasePlacement);
             drawElementsToContext(ectx, dims, shot.elements || [], 'above-text');
         } else if (use3D) {
             renderScreenshotToCanvas(index, ec, ectx, dims, 1, { skipStyle: true });
